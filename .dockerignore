@@ -1,0 +1,9 @@
+.git
+.env
+*.db
+*.db-*
+data/
+bin/
+app.log
+/solar-planner
+web/node_modules/

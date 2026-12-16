@@ -1,0 +1,157 @@
+# A complete Solar Planner instance on one machine: PostgreSQL, the web
+# server, the recorder, the apply-plan loop and every scheduled job, all
+# running the same image (see Dockerfile) with different commands. The
+# scheduled jobs run with -loop: each runs its job on the cron spec in
+# internal/app/jobs.go, in this container's TZ, and skips runs stopped on
+# the Health page. Start it with `docker compose up -d --build` and open
+# http://localhost:8080 (or WEB_PORT) — then fill in Settings. The app has
+# no authentication: keep it on your LAN or behind an authenticating
+# reverse proxy (see README).
+
+# The env every app service shares. Credentials default to the values the
+# README's examples use; override them (and everything else the Settings
+# page does not hold) in .env — see .env.example.
+x-app-env: &app-env
+  TZ: ${TZ:-${DISPLAY_TZ:-Europe/Copenhagen}}
+  DISPLAY_TZ: ${DISPLAY_TZ:-Europe/Copenhagen}
+  POSTGRES_HOST: db
+  POSTGRES_USER: ${POSTGRES_USER:-solar}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-solar}
+  POSTGRES_DB: ${POSTGRES_DB:-solar}
+  # The connection is built from the POSTGRES_* parts above. A DATABASE_URL
+  # from .env or the shell is meant for the host (go run), not the
+  # containers, so it is emptied here — an URL pointing at localhost would
+  # otherwise break every service's database connection.
+  DATABASE_URL: ""
+  CONTROL_ENABLED: ${CONTROL_ENABLED:-true}
+  PRICES_ENABLED: ${PRICES_ENABLED:-true}
+  PRICE_AREA: ${PRICE_AREA:-DK2}
+
+x-app: &app
+  image: solar-planner
+  build: .
+  # .env (see .env.example) configures the containers: every key it holds
+  # that the environment block above does not set explicitly reaches the
+  # services as an env var. The .env file is optional (required: false):
+  # the defaults above are a working stack without it.
+  env_file:
+    - { path: .env, required: false }
+  environment:
+    <<: *app-env
+  depends_on:
+    db:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-solar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-solar}
+      POSTGRES_DB: ${POSTGRES_DB:-solar}
+    volumes:
+      # postgres 18+ keeps its data under /var/lib/postgresql/<major>/docker,
+      # so the volume is mounted one level up (the image's suggested layout).
+      - pgdata:/var/lib/postgresql
+    # Only localhost: enough for `go run .` on the host (see README) and for
+    # maintenance (docker compose exec db psql), without exposing the
+    # database to the LAN. DB_PORT moves it (set another one when a test
+    # PostgreSQL already runs on 5432).
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-solar} -d ${POSTGRES_DB:-solar}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  web:
+    <<: *app
+    ports:
+      # WEB_BIND narrows the interface (Docker's published ports bypass host
+      # firewalls such as ufw — see README): 127.0.0.1 when a reverse proxy
+      # fronts the app on the same machine, the default (all interfaces) to
+      # reach it from the LAN.
+      - "${WEB_BIND:-0.0.0.0}:${WEB_PORT:-8080}:8080"
+    environment:
+      <<: *app-env
+      RECORDER_ADDR: recorder:8081
+
+  recorder:
+    <<: *app
+    command: [recorder]
+
+  apply-plan:
+    <<: *app
+    command: [apply-plan, -loop]
+
+  fetch-prices:
+    <<: *app
+    command: [fetch-prices, -loop]
+
+  fetch-carnot:
+    <<: *app
+    command: [fetch-carnot, -loop]
+
+  fetch-solcast:
+    <<: *app
+    command: [fetch-solcast, -loop]
+
+  aggregator:
+    <<: *app
+    command: [aggregator, -loop]
+
+  plan:
+    <<: *app
+    command: [plan, -loop]
+
+  plan-check:
+    <<: *app
+    command: [plan-check, -loop]
+
+  # Optional, for a Zaptec charger: `docker compose --profile zaptec up -d`,
+  # with ZAPTEC_USERNAME, ZAPTEC_PASSWORD and ZAPTEC_INSTALLATION_ID in .env.
+  # Run one only.
+  zaptec-bridge:
+    profiles: [zaptec]
+    image: solar-planner-zaptec-bridge
+    build:
+      context: .
+      target: zaptec-bridge
+    environment:
+      ZAPTEC_USERNAME: ${ZAPTEC_USERNAME:-}
+      ZAPTEC_PASSWORD: ${ZAPTEC_PASSWORD:-}
+      ZAPTEC_INSTALLATION_ID: ${ZAPTEC_INSTALLATION_ID:-}
+      SOLAR_PLANNER_URL: http://web:8080
+    depends_on:
+      - web
+    restart: unless-stopped
+
+  # Optional, for a Mercedes: `docker compose --profile mercedes up -d`.
+  # Add the car under Settings → Car, put its number in .env as CAR_ID and
+  # sign in once: `docker compose --profile mercedes exec mercedes-bridge
+  # mercedes-bridge login -vin VIN -email you@example.com`. The MERCEDES_
+  # tokens are an optional alternative to that.
+  mercedes-bridge:
+    profiles: [mercedes]
+    build:
+      context: .
+      target: mercedes-bridge
+    environment:
+      MERCEDES_VIN: ${MERCEDES_VIN:-}
+      MERCEDES_ACCESS_TOKEN: ${MERCEDES_ACCESS_TOKEN:-}
+      MERCEDES_REFRESH_TOKEN: ${MERCEDES_REFRESH_TOKEN:-}
+      MERCEDES_REGION: ${MERCEDES_REGION:-EMEA}
+      SOLAR_PLANNER_URL: http://web:8080
+      CAR_ID: ${CAR_ID:-1}
+    volumes:
+      - mercedes:/data
+    depends_on:
+      - web
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  mercedes:
