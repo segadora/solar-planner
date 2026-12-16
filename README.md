@@ -789,3 +789,7 @@ never late). The plan job turns yellow after 26 h, so one missed 14:00 run shows
 | `PRICE_VAT` | `0.25` | VAT rate |
 | `DISPLAY_TZ` | `Europe/Copenhagen` | Time zone for days and the chart |
 | `TRUSTED_PROXIES` | loopback and the private ranges | Comma-separated IPs/CIDRs whose `X-Forwarded-For` is used for the request log |
+
+## License
+
+[MIT](LICENSE)
