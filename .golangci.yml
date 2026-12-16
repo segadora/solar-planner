@@ -1,0 +1,16 @@
+version: "2"
+
+# Default linter set only (errcheck, govet, ineffassign, staticcheck, unused) —
+# the same ground the retired CodeClimate engine covered through its govet and
+# gofmt/go* plugins. Keep this list stable instead of chasing every available
+# linter.
+linters:
+  default: standard
+
+# golangci-lint prints at most three instances of a repeated finding and 50 per
+# linter by default, which silently truncated the report to 47 of 76 issues and
+# hid whole files (every store's `defer rows.Close()`, the AI client's response
+# bodies). Report everything; the job is the only consumer of this list.
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

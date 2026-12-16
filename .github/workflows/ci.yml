@@ -1,0 +1,201 @@
+# CI/CD for Solar Planner.
+#
+#   pull request   test, test-web, lint -> build (images built, not pushed)
+#   push master    test, test-web, lint -> build (ghcr.io/<repo>:<sha> and
+#                  :latest, plus the bridge images) -> release-please, which
+#                  keeps the release PR up to date; merging that PR makes the
+#                  next run tag vX.Y.Z, create the GitHub release and publish
+#                  the commit's images as :X.Y.Z without building again.
+#
+# A tag made with GITHUB_TOKEN starts no workflow, so the release is published
+# here, in the run that built and tested the commit, not by a tag workflow.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # never cancel a master run halfway through a release
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    # The database tests create their own databases on this server, see
+    # internal/dbtest; with CI set they fail instead of skipping.
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      # The recorder has goroutines (writer, source, flush loop): race-check
+      # it. The whole suite is not run with -race, it is slow.
+      - run: go test -race ./internal/recorder
+        env:
+          CGO_ENABLED: "1"
+
+  test-web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  # golangci-lint with .golangci.yml; any finding fails the job.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v9.3.0
+        with:
+          version: v2.16.0
+          args: --timeout 10m
+
+  # The app image and the two bridge images, all from the Dockerfile. VERSION
+  # is the version shown in the app; a release replaces it (see release).
+  build:
+    needs: [test, test-web, lint]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: ""
+            suffix: ""
+          - target: mercedes-bridge
+            suffix: /mercedes-bridge
+          - target: zaptec-bridge
+            suffix: /zaptec-bridge
+    env:
+      PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Image name
+        run: |
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}${{ matrix.suffix }}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          pull: true
+          push: ${{ env.PUSH == 'true' }}
+          build-args: VERSION=${{ env.SHORT_SHA }}
+          tags: |
+            ${{ env.IMAGE }}:${{ github.sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha,scope=${{ matrix.target || 'app' }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target || 'app' }}
+
+  release-please:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@v5.0.3
+        with:
+          # Optional: a token whose release PRs start CI (PRs opened with
+          # GITHUB_TOKEN don't). Falls back to GITHUB_TOKEN.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  # Publishes the images built above for the release commit as :X.Y.Z. The app
+  # reads its version from APP_VERSION before the commit compiled into it, so
+  # a layer on top sets the release version without a rebuild; the bridges
+  # are retagged as they are.
+  release:
+    needs: release-please
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
+      - name: Image name
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v4.4.1
+      - uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dockerfile setting APP_VERSION
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          cat > "$RUNNER_TEMP/release/Dockerfile" <<'EOF'
+          ARG SOURCE
+          FROM $SOURCE
+          ARG VERSION
+          ENV APP_VERSION=$VERSION
+          EOF
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: ${{ runner.temp }}/release
+          push: true
+          build-args: |
+            SOURCE=${{ env.IMAGE }}:${{ github.sha }}
+            VERSION=${{ env.VERSION }}
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+      - name: Bridge images
+        run: |
+          for bridge in mercedes-bridge zaptec-bridge; do
+            docker buildx imagetools create \
+              --tag "$IMAGE/$bridge:$VERSION" "$IMAGE/$bridge:$GITHUB_SHA"
+          done

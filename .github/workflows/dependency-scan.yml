@@ -1,0 +1,46 @@
+# Daily vulnerability scans of the dependencies; also runnable by hand.
+name: Dependency scan
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    env:
+      # reachable vulnerabilities to accept, space separated GO-YYYY-NNNN ids
+      IGNORED_VULNS: ""
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
+      # Only fails on reachable vulnerabilities not listed in IGNORED_VULNS.
+      - run: |
+          govulncheck -format json ./... > "$RUNNER_TEMP/govulncheck.json"
+          jq -r 'select(.finding.trace[0].function != null) | .finding.osv' "$RUNNER_TEMP/govulncheck.json" | sort -u > "$RUNNER_TEMP/found.txt"
+          # shellcheck disable=SC2086 # one id per line
+          printf '%s\n' ${IGNORED_VULNS} > "$RUNNER_TEMP/ignored.txt"
+          grep -vxFf "$RUNNER_TEMP/ignored.txt" "$RUNNER_TEMP/found.txt" > "$RUNNER_TEMP/remaining.txt" || true
+          if [ -n "${IGNORED_VULNS}" ]; then echo "Ignored:"; cat "$RUNNER_TEMP/ignored.txt"; fi
+          if [ -s "$RUNNER_TEMP/remaining.txt" ]; then
+            echo "Unignored vulnerabilities:"; cat "$RUNNER_TEMP/remaining.txt"
+            govulncheck ./...
+            exit 1
+          fi
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+      - run: npm audit --audit-level moderate
+        working-directory: web

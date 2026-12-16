@@ -1,0 +1,13 @@
+.env
+/solar-planner
+app.log
+solar.db
+solar.db-*
+raw.db
+raw.db-*
+/bin/
+/data/
+/web/node_modules/
+/web/tsconfig.tsbuildinfo
+gl-code-quality-report.json
+.idea/
