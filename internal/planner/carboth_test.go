@@ -107,7 +107,7 @@ func TestBatteryAndCarHaveTheirOwnRows(t *testing.T) {
 		st := fuse35()
 		st.CarBattery = setting
 		svc, _ := carTestService(t, st)
-		doc, err := svc.Build(33, true, LoadFirst, CarInput{Plugged: true, SOC: 33, SOCKnown: true, TargetSOC: 80})
+		doc, err := svc.Build(33, true, CarInput{Plugged: true, SOC: 33, SOCKnown: true, TargetSOC: 80})
 		if err != nil {
 			t.Fatal(err)
 		}

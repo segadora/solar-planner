@@ -17,10 +17,10 @@ const page = (): SettingsPageData =>
     PlannerEnabled: true,
     PlannerSettings: {
       battery_kwh: 25, inverter_kw: 10, max_charge_rate: 80, max_stop_charge: 90,
-      min_soc: 10, round_trip_eff: 90, wear_cost: 0.1, sell_fee: 0.05,
-      switch_cost: 0.2, grid_first_enabled: false, grid_first_rate: 100, grid_first_stop: 10,
+      min_soc: 10, round_trip_eff: 90, sell_fee: 0.05,
+      grid_first_enabled: false,
       load_days: 14, default_load_kw: 0.6, soc_drift_pct: 25,
-      full_charge: true, fast_rate: true, auto_control: true, control_slot: 1,
+      full_charge: true, full_charge_from: '04:00', auto_control: true, control_slot: 1,
       car_capacity_kwh: 0, car_max_kw: 0,
     },
     Control: { auto_control: true },

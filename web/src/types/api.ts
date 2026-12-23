@@ -11,16 +11,13 @@ export interface Settings {
   max_stop_charge: number
   min_soc: number
   round_trip_eff: number
-  wear_cost: number
   sell_fee: number
-  switch_cost: number
   grid_first_enabled: boolean
-  grid_first_rate: number
-  grid_first_stop: number
   load_days: number
   default_load_kw: number
   full_charge: boolean
-  fast_rate: boolean
+  /** local time of day ("HH:MM") the daily full charge starts */
+  full_charge_from: string
   /** Solcast estimate the plan uses: 'p10' | 'p50' | 'p90' ('' = p50) */
   pv_forecast?: string
   car_capacity_kwh: number

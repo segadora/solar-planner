@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"solar-planner/internal/evopt"
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/prices"
 )
 
@@ -74,21 +76,40 @@ func nightSlots(st Settings, spike int) []Slot {
 	return slots
 }
 
-// The optimiser must not plan a charge rate the fuse can't carry, and a slot
+// chargeEverySlot is a schedule that charges at full power all the time.
+func chargeEverySlot(r evopt.Request) evopt.Result {
+	res := evopttest.SelfUse(r)
+	for i := range res.Batteries[0].Charge {
+		res.Batteries[0].Charge[i], res.Batteries[0].Discharge[i] = 5000, 0
+		res.Batteries[0].Level[i] = 22500
+	}
+	return res
+}
+
+// The plan must not use a charge rate the fuse can't carry, and a slot
 // where the load leaves no room imports nothing for charging.
 func TestOptimizerRespectsGuardRateCap(t *testing.T) {
 	st := prodGuard()
 	st.MaxChargeRate = 80
 	slots := nightSlots(st, 4)
-	r := optimize(st, slots, 15, LoadFirst)
-	if r.ChargeRate == 0 {
+	opt := evopttest.New(t)
+	opt.SetReply(chargeEverySlot)
+	d, err := optimize(t.Context(), opt, st, slots, 15, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	planned, _ := simulateModes(st, slots, 15, d.Modes, d.Rates, d.Stops)
+	if planned[0].Charge == 0 {
 		t.Fatal("expected some grid charging on the cheap night")
 	}
-	for i, md := range r.Modes {
+	if d.Modes[4] != BatteryFirst || d.Stops[4] != HoldStop {
+		t.Errorf("the slot without room under the fuse is %v stop %v, want a hold", d.Modes[4], d.Stops[4])
+	}
+	for i, md := range d.Modes {
 		if md != BatteryFirst {
 			continue
 		}
-		s, step := slots[i], r.Steps[i]
+		s, step := slots[i], planned[i]
 		capPct := st.GuardRateCap(s.Load)
 		maxCharge := capPct / 100 * st.InverterKW * s.Hours // kWh, PV is 0 here
 		if step.Charge > maxCharge+1e-9 {
@@ -145,7 +166,7 @@ func TestOverrideAndSimulateUseGuardRateCap(t *testing.T) {
 
 // A Battery first slot whose load leaves no room (cap 0) is a hold in control,
 // which also stops PV surplus charging. The model must agree: no charging, the
-// surplus is exported, and the optimiser gains nothing from choosing it.
+// surplus is exported.
 func TestCapZeroBatteryFirstSlotDoesNotChargeFromPV(t *testing.T) {
 	st := prodGuard()
 	st.MaxChargeRate = 80
@@ -181,13 +202,7 @@ func TestCapZeroBatteryFirstSlotDoesNotChargeFromPV(t *testing.T) {
 		t.Fatalf("deficit in a capped slot: %+v", ds[0])
 	}
 
-	r := optimize(st, slots, 30, LoadFirst)
-	for i, md := range r.Modes {
-		if md == BatteryFirst {
-			t.Errorf("slot %d: the optimiser chose Battery first for a slot that can't charge", i)
-		}
-	}
-	// Battery first in the optimiser's own model also gives no charge.
+	// So does the model on its own.
 	m := model{cap: st.BatteryKWh, inv: st.InverterKW, effC: 0.95, effD: 0.95,
 		chgRate: 0.5, stopE: 0.9 * st.BatteryKWh, rateCap: st.ChargeRateCap}
 	if step := m.sim(BatteryFirst, 3, slots[0]); step.Charge != 0 || step.Export <= 0 {
@@ -205,7 +220,7 @@ func TestBuildStoresCappedRates(t *testing.T) {
 	if err := store.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(Config{Location: time.UTC, Prices: func(from, to time.Time) ([]prices.Price, error) {
+	svc := NewService(Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: func(from, to time.Time) ([]prices.Price, error) {
 		var out []prices.Price
 		for t := from; t.Before(to); t = t.Add(30 * time.Minute) {
 			buy := 3.0
@@ -216,7 +231,7 @@ func TestBuildStoresCappedRates(t *testing.T) {
 		}
 		return out, nil
 	}}, store)
-	doc, err := svc.Build(15, true, LoadFirst, CarInput{})
+	doc, err := svc.Build(15, true, CarInput{})
 	if err != nil {
 		t.Fatal(err)
 	}

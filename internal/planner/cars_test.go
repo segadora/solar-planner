@@ -127,7 +127,7 @@ func TestPlanShowsEachCar(t *testing.T) {
 	svc, _ := carTestService(t, st)
 	cars := two("", "")
 	cars[1].MaxKW, cars[1].SOC, cars[1].Assumed = 7, 0, true
-	doc, err := svc.Build(50, true, LoadFirst, cars...)
+	doc, err := svc.Build(50, true, cars...)
 	if err != nil {
 		t.Fatal(err)
 	}

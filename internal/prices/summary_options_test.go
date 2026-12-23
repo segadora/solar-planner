@@ -32,8 +32,8 @@ func TestSummaryPastStartsYesterday(t *testing.T) {
 	}
 }
 
-// With every Carnot hour the summary shows the forecast past the planner's
-// reach and after tomorrow is published; published prices still win.
+// The plain summary shows the forecast for the day after tomorrow, and with
+// every Carnot hour all days; published prices still win.
 func TestSummaryAllForecast(t *testing.T) {
 	s, st, _ := newTestService(t, "Radius")
 	s.SetCarnotKey("key", "user")
@@ -54,10 +54,14 @@ func TestSummaryAllForecast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	n := 0
 	for _, p := range plain.Series {
 		if p.Forecast {
-			t.Fatalf("plain summary has a forecast point at %v with tomorrow published", p.Start)
+			n++
 		}
+	}
+	if n != 24*4 {
+		t.Fatalf("plain summary has %d forecast quarters, want the %d of the day after tomorrow", n, 24*4)
 	}
 
 	sum, err := s.SummaryWith(SummaryOptions{AllForecast: true})

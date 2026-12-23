@@ -72,36 +72,33 @@ func TestSaveSOCSampleNeverReplacesARecordedPoint(t *testing.T) {
 	}
 }
 
-// fullToday reads today's measured history: a full half hour before
-// midnight belongs to yesterday, one after it to today.
-func TestFullTodayReadsTodaysHistory(t *testing.T) {
+// The battery counts as charged from its level now or a stored half hour since
+// the full charge started; being full earlier in the night doesn't count.
+func TestFullyChargedReadsTheHistorySinceTheStart(t *testing.T) {
 	store := socTestStore(t)
 	svc := NewService(Config{Location: time.UTC}, store)
-	now := time.Date(2026, 11, 28, 2, 52, 0, 0, time.UTC)
-	midnight := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
-	if err := store.SaveSOC([]SOCPoint{
-		{PeriodEnd: midnight, Pct: 100},                       // yesterday 23:30–00:00
-		{PeriodEnd: midnight.Add(2 * time.Hour), Pct: 42},     // today
-		{PeriodEnd: midnight.Add(150 * time.Minute), Pct: 48}, // today
-	}, now); err != nil {
-		t.Fatal(err)
+	st := DefaultSettings()
+	st.FullCharge = true
+	now := time.Date(2026, 11, 28, 7, 40, 0, 0, time.UTC)
+	check := func(what string, soc float64, known, want bool) {
+		t.Helper()
+		if got, err := svc.fullyCharged(st, now, soc, known); err != nil || got != want {
+			t.Fatalf("%s: %v, %v; want %v", what, got, err, want)
+		}
 	}
-	if full, err := svc.fullToday(now, 48, true); err != nil || full {
-		t.Fatalf("fullToday = %v, %v; yesterday's full charge must not count", full, err)
+	at := func(h, m int, pct float64) {
+		t.Helper()
+		if err := store.SaveSOC([]SOCPoint{{PeriodEnd: time.Date(2026, 11, 28, h, m, 0, 0, time.UTC), Pct: pct}}, now); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if full, err := svc.fullToday(now, 90, true); err != nil || full {
-		t.Fatalf("fullToday at 90 %% now = %v, %v; want not full", full, err)
-	}
-	if full, err := svc.fullToday(now, 91, true); err != nil || !full {
-		t.Fatalf("fullToday at 91 %% now = %v, %v; want full", full, err)
-	}
-	if full, err := svc.fullToday(now, 100, false); err != nil || full {
-		t.Fatalf("fullToday with an unknown level = %v, %v; want not full", full, err)
-	}
-	if err := store.SaveSOC([]SOCPoint{{PeriodEnd: midnight.Add(90 * time.Minute), Pct: 97}}, now); err != nil {
-		t.Fatal(err)
-	}
-	if full, err := svc.fullToday(now, 48, true); err != nil || !full {
-		t.Fatalf("fullToday = %v, %v; today's 97 %% half hour counts", full, err)
-	}
+	at(4, 0, 100) // 03:30–04:00
+	at(5, 0, 70)
+	check("full only before the start", 85, true, false)
+	check("full now", 98, true, true)
+	check("unknown level", 100, false, false)
+	at(6, 30, 99.6)
+	check("full at 06:00", 85, true, true)
+	st.FullCharge = false
+	check("switched off", 100, true, false)
 }

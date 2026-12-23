@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/planner"
 	"solar-planner/internal/prices"
 )
@@ -68,7 +69,7 @@ func stubPrices(from, to time.Time) ([]prices.Price, error) {
 // (page, control, AI review) would have nothing to follow.
 func TestCurrentPlanBuildsAndStoresWhenMissing(t *testing.T) {
 	a := lockTestApp(t)
-	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Prices: stubPrices}, a.Planner.Store())
+	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: stubPrices}, a.Planner.Store())
 
 	if doc, _ := a.Planner.Store().PlanDoc(); doc != nil {
 		t.Fatal("the test starts with a stored plan; it should not")
@@ -136,9 +137,8 @@ func TestPlannerSettingsFormReadsDriftPct(t *testing.T) {
 	for k, v := range map[string]string{
 		"battery_kwh": "25", "inverter_kw": "10", "max_charge_rate": "60",
 		"max_stop_charge": "95", "min_soc": "15", "round_trip_eff": "90",
-		"wear_cost": "0.1", "sell_fee": "0.05", "switch_cost": "1",
+		"sell_fee":  "0.05",
 		"load_days": "14", "default_load_kw": "0.6",
-		"grid_first_rate": "50", "grid_first_stop": "20",
 		"guard_limit_w": "7500", "guard_release_w": "3000",
 		"guard_trip_delay_s": "5", "guard_release_delay_s": "30",
 		"guard_max_amps": "25", "guard_voltage": "230", "guard_phases": "3",
@@ -160,7 +160,7 @@ func TestPlannerSettingsFormReadsDriftPct(t *testing.T) {
 		t.Fatalf("full_charge = %v, want on: the form drops the new field", st.FullCharge)
 	}
 	f.Set("full_charge", "off")
-	f.Set("fast_rate", "on")
+	f.Set("full_charge_from", "3:30")
 	st, err = planner.FromForm(f, planner.DefaultSettings())
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,22 @@ func TestPlannerSettingsFormReadsDriftPct(t *testing.T) {
 	if st.FullCharge {
 		t.Fatalf("full_charge = %v, want off", st.FullCharge)
 	}
-	if !st.FastRate {
-		t.Fatalf("fast_rate = %v, want on: the form drops the new field", st.FastRate)
+	if st.FullChargeFrom != "03:30" {
+		t.Fatalf("full_charge_from = %q, want 03:30", st.FullChargeFrom)
+	}
+	// Forms from before the field, and with the fields that are gone, keep
+	// working.
+	f.Del("full_charge_from")
+	f.Set("switch_cost", "1")
+	f.Set("fast_rate", "on")
+	f.Set("wear_cost", "0.1")
+	f.Set("grid_first_rate", "50")
+	f.Set("grid_first_stop", "20")
+	if again, err := planner.FromForm(f, st); err != nil || again.FullChargeFrom != "03:30" {
+		t.Fatalf("form without the field: %q, %v; want the saved 03:30", again.FullChargeFrom, err)
+	}
+	f.Set("full_charge_from", "late")
+	if _, err := planner.FromForm(f, st); err == nil {
+		t.Fatal("a full_charge_from that is no time was accepted")
 	}
 }

@@ -95,7 +95,7 @@ func TestValidateAISuggestion(t *testing.T) {
 func TestCheckAIPlanCostRejectsDroppingCharge(t *testing.T) {
 	st := planner.DefaultSettings()
 	st.BatteryKWh, st.InverterKW, st.MinSOC = 25, 10, 15
-	st.RoundTripEff, st.WearCost = 90, 0.05
+	st.RoundTripEff = 90
 
 	start := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
 	var slots []planner.SlotView
@@ -130,7 +130,7 @@ func TestCheckAIPlanCostRejectsDroppingCharge(t *testing.T) {
 func TestMeasureOverridesDropsConfirmations(t *testing.T) {
 	st := planner.DefaultSettings()
 	st.BatteryKWh, st.InverterKW, st.MinSOC = 25, 10, 15
-	st.RoundTripEff, st.WearCost = 90, 0.05
+	st.RoundTripEff = 90
 
 	start := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	var slots []planner.SlotView
@@ -179,7 +179,7 @@ func TestMeasureOverridesDropsConfirmations(t *testing.T) {
 func TestMeasureOverridesMidHorizon(t *testing.T) {
 	st := planner.DefaultSettings()
 	st.BatteryKWh, st.InverterKW, st.MinSOC = 25, 10, 15
-	st.RoundTripEff, st.WearCost = 90, 0.05
+	st.RoundTripEff = 90
 
 	start := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
 	var slots []planner.SlotView
@@ -243,7 +243,7 @@ func TestEvaluateBlocksMatchesSimulateCost(t *testing.T) {
 
 func TestBuildPriceAnalysisByDay(t *testing.T) {
 	st := planner.DefaultSettings()
-	st.RoundTripEff, st.WearCost = 90, 0.05
+	st.RoundTripEff = 90
 
 	d1 := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
 	d2 := d1.AddDate(0, 0, 1)
@@ -278,7 +278,7 @@ func TestBuildPriceAnalysisByDay(t *testing.T) {
 		t.Fatalf("next night should be cheaper: %v vs %v", days[1].CheapestAvg, days[0].CheapestAvg)
 	}
 	be, ok := got["break_even"].(map[string]any)
-	if !ok || be["round_trip_eff_pct"] != 90.0 || be["wear_cost_kr_kwh"] != 0.05 {
+	if !ok || be["round_trip_eff_pct"] != 90.0 {
 		t.Fatalf("break_even = %#v", got["break_even"])
 	}
 }

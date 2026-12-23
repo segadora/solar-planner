@@ -94,10 +94,9 @@ func (s *Service) SetCarnotKey(key, user string) {
 }
 
 // DefaultForecastHours is how far Carnot's forecast reaches past the last
-// published spot price unless the Carnot card says otherwise. Carnot's
-// prediction gets less reliable the further out it goes, so the plan only
-// leans on the first half day of it.
-const DefaultForecastHours = 12
+// published spot price unless the Carnot card says otherwise: enough to fill
+// the 48 hours a plan can cover, whatever is published.
+const DefaultForecastHours = 48
 
 // MaxForecastHours is the longest reach that can be set: Carnot predicts 7
 // days ahead.
@@ -110,13 +109,6 @@ func (s *Service) SetForecastHours(h int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.fcHours = h
-}
-
-// tomorrowPublished reports whether the published spot prices (known until
-// known) cover all of tomorrow, local time. Carnot's forecast is only used
-// while they don't.
-func (s *Service) tomorrowPublished(known, now time.Time) bool {
-	return !known.Before(midnight(now.In(s.cfg.Location)).AddDate(0, 0, 2))
 }
 
 // ForecastHours is the forecast reach in use, in hours.
@@ -214,9 +206,7 @@ var ErrCarnotNotConfigured = errors.New("Carnot API key not set; enter it on the
 // FetchCarnot fetches and caches Carnot's spot price forecast for the
 // chosen area. Without force it does nothing if that area's cache is fresh
 // (3 h) or its last attempt was less than 30 min ago. Both are tracked per
-// area, so switching area fetches the new one at once. It keeps fetching
-// once tomorrow's prices are published: the planner ignores the forecast
-// then (see Prices), but the iOS Prices tab shows the days after.
+// area, so switching area fetches the new one at once.
 func (s *Service) FetchCarnot(force bool) error {
 	key, user := s.carnotCreds()
 	if key == "" {
@@ -453,15 +443,14 @@ func valid(t Tariff, at time.Time) bool {
 // published spot prices where they exist, after that Carnot's forecast
 // (split into 15 min intervals) with the same tariffs, afgifter and moms, for
 // ForecastHours past the last published price. A published price always
-// wins: the forecast only starts where Energi Data Service's prices end, and
-// is not used at all once tomorrow's prices are published.
+// wins: the forecast only starts where Energi Data Service's prices end.
 func (s *Service) Prices(from, to time.Time) ([]Price, error) {
 	return s.prices(from, to, false)
 }
 
-// prices is Prices; allForecast lifts the planner's limits on Carnot's
-// forecast (ForecastHours, and none once tomorrow is published) so the
-// Prices tab can show every cached forecast hour. Published prices still win.
+// prices is Prices; allForecast lifts the planner's limit on Carnot's
+// forecast (ForecastHours) so the Prices tab can show every cached forecast
+// hour. Published prices still win.
 func (s *Service) prices(from, to time.Time, allForecast bool) ([]Price, error) {
 	area := s.Area()
 	spot, err := s.store.Spot(area, from, to)
@@ -486,11 +475,6 @@ func (s *Service) prices(from, to time.Time, allForecast bool) ([]Price, error) 
 	fcFrom := from
 	if known.After(fcFrom) {
 		fcFrom = known
-	}
-	// Carnot only stands in for tomorrow's prices until they are published
-	// (around 13:00); after that the plan ends where the published prices do.
-	if !allForecast && s.tomorrowPublished(known, time.Now()) {
-		return out, nil
 	}
 	// The forecast reaches ForecastHours past the last published price
 	// (past now when nothing is published).

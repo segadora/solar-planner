@@ -202,14 +202,14 @@ func TestDecideHoldWithoutLevelDisablesGridCharge(t *testing.T) {
 	}
 }
 
-// Daily full charge: a plan charging slot writes stop charge 100 % even when
-// MaxStopCharge is lower; the same request without the feature stays capped.
+// A daily full charge slot writes stop charge 100 % even when MaxStopCharge is
+// lower; any other charging slot stays capped, also with the feature on.
 func TestDecideFullChargeWritesHundred(t *testing.T) {
 	set := planner.DefaultSettings()
 	set.FullCharge, set.MaxStopCharge = true, 80
 	st := statusAt(40, map[string]string{
 		"battery_first_grid_charge": "Enabled", "battery_first_stop_charge": "80"})
-	dec, err := decideDesired(DesiredMode{Mode: planner.BatteryFirst, Source: "plan", BFRate: 20, BFStop: 100}, testNow, set, st)
+	dec, err := decideDesired(DesiredMode{Mode: planner.BatteryFirst, Source: "plan", BFRate: 20, BFStop: 100, FullCharge: true}, testNow, set, st)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestDecideFullChargeWritesHundred(t *testing.T) {
 		t.Fatalf("full charge: want stop 100, got %+v", dec.Writes)
 	}
 	set2 := planner.DefaultSettings()
-	set2.MaxStopCharge = 80
+	set2.FullCharge, set2.MaxStopCharge = true, 80
 	dec, err = decideDesired(DesiredMode{Mode: planner.BatteryFirst, Source: "plan", BFRate: 20, BFStop: 100}, testNow, set2,
 		statusAt(40, map[string]string{
 			"battery_first_grid_charge": "Enabled", "battery_first_stop_charge": "90"}))
@@ -225,7 +225,7 @@ func TestDecideFullChargeWritesHundred(t *testing.T) {
 		t.Fatal(err)
 	}
 	if writeIndex(dec, "battery_first_stop_charge", "80") < 0 {
-		t.Fatalf("no full charge: want the 80 cap, got %+v", dec.Writes)
+		t.Fatalf("no full charge slot: want the 80 cap, got %+v", dec.Writes)
 	}
 }
 
@@ -322,7 +322,7 @@ func TestDecideOtherModesKeepGridCharge(t *testing.T) {
 	set.MinSOC = 15
 	st := statusAt(50, map[string]string{"battery_first_grid_charge": "Enabled"})
 	for _, m := range []planner.Mode{planner.LoadFirst, planner.GridFirst} {
-		dec, err := decideDesired(DesiredMode{Mode: m, GFRate: 50, GFStop: 5, Source: "plan"}, testNow, set, st)
+		dec, err := decideDesired(DesiredMode{Mode: m, Source: "plan"}, testNow, set, st)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,6 +406,43 @@ func TestAIBatteryFirstBelowLevelIsHold(t *testing.T) {
 	dec, err = decideDesired(d, now, set, statusAt(20, map[string]string{"battery_first_grid_charge": "Disabled"}))
 	if err != nil || dec.Hold || writeIndex(dec, "battery_first_grid_charge", "Enabled") < 0 {
 		t.Fatalf("stop 35 at SOC 20 must charge with grid charging on: %+v err=%v", dec, err)
+	}
+}
+
+// A charge that reached the plan's level early stays off while the level reads
+// a percent lower, minute by minute as on the night it switched 11 times.
+func TestReachedStopDoesNotFlap(t *testing.T) {
+	set := planner.DefaultSettings()
+	plan := DesiredMode{Mode: planner.BatteryFirst, Source: "plan", BFRate: 50, BFStop: 29}
+	hold := func(d DesiredMode, soc float64, grid string) bool {
+		t.Helper()
+		dec, err := decideDesired(d, testNow, set, statusAt(soc, map[string]string{"battery_first_grid_charge": grid}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dec.Hold
+	}
+	grid, switched := "Enabled", 0
+	for _, soc := range []float64{27, 28, 29, 28, 29, 28, 28, 29, 28} {
+		next := "Enabled"
+		if hold(plan, soc, grid) {
+			next = "Disabled"
+		}
+		if next != grid {
+			switched++
+		}
+		grid = next
+	}
+	if switched != 1 || grid != "Disabled" {
+		t.Fatalf("grid charging switched %d times and ended %s, want once, off", switched, grid)
+	}
+	if hold(plan, 27, "Disabled") {
+		t.Fatal("two percent below the level must charge again")
+	}
+	manual := plan
+	manual.Source = "manual"
+	if hold(manual, 28, "Disabled") {
+		t.Fatal("a manual charge must start one percent below its level")
 	}
 }
 

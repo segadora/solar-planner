@@ -188,8 +188,8 @@ half-hours that have both.
 ## Charge planner
 
 The planner suggests a work mode for every 30 minutes of the next 24–48 h. The plan is built once a day,
-at 14:00 when tomorrow's spot prices are in, so it plans on published prices rather than the Carnot
-forecast. The drift check rebuilds it in between when the battery turns out to be more than *Replan when
+at 14:00 when tomorrow's spot prices are in, so it only needs the Carnot forecast for the hours
+after them. The drift check rebuilds it in between when the battery turns out to be more than *Replan when
 the battery is more than (%)* away from where the plan expected it (10 points by default). With an
 applied AI plan every plan run makes one AI model call: one at 14:00, and one per drift replan. With **Automatic control** off the plan only suggests; with it on, the plan's current mode
 goes into the inverter's work mode slot 1 (see How control works) and a separate job keeps the current
@@ -212,19 +212,36 @@ The inputs per slot are:
   in the `load_history` table;
 - the inverter's current battery level.
 
-Dynamic programming over battery charge level and previous mode finds the cheapest mode sequence.
-Each mode change costs a configurable penalty (1 kr by default) so the plan uses a few longer periods,
-because the inverter only has 8 time slots a day. Energy left at the end is valued at the 25th percentile buy
-price. The Growatt has one global charge rate and one stop-charge value, so the planner tries rates up to
-`MaxChargeRate` and stop levels up to `MaxStopCharge`. It then suggests the gentlest combination that
-costs at most 1 kr more than the cheapest one.
+[evcc's optimizer](https://github.com/evcc-io/optimizer) (MIT) finds the cheapest schedule from them. It is
+a separate container that `docker compose` starts; it runs locally, needs no evcc installation, account or
+sponsorship, and is reached at `OPTIMIZER_URL`. Energy left at the end is valued at the 25th percentile buy
+price. `internal/planner/optimizer.go` turns its energy flows into a mode for every half hour:
+
+| The schedule | Inverter |
+| --- | --- |
+| charges more than the solar surplus | Battery first, at the 10 % rate step that carries it, up to the level the charging ends at |
+| buys although the battery has energy | hold (Battery first without charging) |
+| sells from the battery | Grid first, when allowed: full power, down to the minimum battery level |
+| anything else | Load first |
+
+The rate never exceeds `MaxChargeRate` or what the fuse carries, and the level never `MaxStopCharge`, except
+during the daily full charge.
+
+**Daily full charge** (off by default) fills the battery to 100 % every day from a fixed time, 04:00 unless
+changed, whatever the prices. It runs at the highest rate until the battery is full, and the optimizer
+plans the rest of the day around it. The overcurrent guard and car charging still come first. It also runs in
+summer, when a full battery in the morning leaves less room for solar.
+
+When the optimizer can't be reached, the stored plan stays in use and `plan-check` tries again every
+15 minutes. Once no plan covers the current half hour, control runs Load first (or the manual override) and
+`apply-plan` fails on the **Health** page until there is a plan again.
 
 The settings are edited under **Settings** and stored in `planner_settings`. They include the battery capacity
 (**25 kWh**), the inverter power (**10 kW**, which also caps how fast the battery charges and
 discharges, so 80 % ≈ 8 kW), the maximum charge power (`MaxChargeRate`, default 80 %) and maximum stop charge
 (`MaxStopCharge`, default 90 %), minimum
-battery level, round-trip efficiency, battery wear cost, sell fee and mode change cost. Grid first
-can be switched on or off. The plan is limited to the hours with known prices; tomorrow's prices arrive around 13:00.
+battery level, round-trip efficiency and sell fee. Grid first
+can be switched on or off. The plan covers up to 48 hours with a published or forecast price; tomorrow's prices arrive around 13:00.
 The **Plan** page shows the half-hour table, filterable to the next 12, 24 or 48 hours; the default is 24.
 Its subtitle reflects the control state: the plan automatic control applies, an active override, or
 automatic control being off.
@@ -332,14 +349,12 @@ retried after 30 minutes. Forecasts are cached in the `spot_forecast` table and 
 as kind `forecast`.
 
 Published Energi Data Service prices always take priority. Forecast hours are only used after the last
-published price, only for the card's **Forecast reach** (default 12 h, 1–168) past it, and only
-while tomorrow's prices are not yet published (before about 13:00); after that the plan ends where the
-published prices end and Carnot is not fetched until the next day. When
+published price, and only for the card's **Forecast reach** (default 48 h, 1–168) past it. When
 Energi Data Service publishes prices, the forecast hours they cover are deleted from `spot_forecast` (and a
 later Carnot fetch does not bring them back), and if the stored plan priced any of those half hours from the
 forecast, the `fetch-prices` run makes the plan again on the published prices. They're split into 15-minute intervals and
 get the same Cerius tariff, afgifter, markup and moms. On the price chart they're drawn faded after a dashed
-"forecast →" line, and the day stats are marked *(forecast)*. The charge planner then covers up to 48 h. It
+"forecast →" line, and the day stats are marked *(forecast)*. The charge planner covers up to 48 h with it, and ends at the last published price without it. It
 shows a warning, and buy prices from the forecast are marked "≈".
 
 ## Integrations: disable and automatic backoff
@@ -624,7 +639,7 @@ docker compose up -d --build
 # open http://localhost:8080 and fill in Settings
 ```
 
-That builds the image and starts PostgreSQL, the web server, the recorder, the
+That builds the image and starts PostgreSQL, the battery optimizer, the web server, the recorder, the
 apply-plan loop and every scheduled job from `internal/app/jobs.go` (each job
 runs its own command with `-loop`, see *Scheduled jobs*).
 The `.env` file is passed into the containers (except `DATABASE_URL`, which is
@@ -743,7 +758,7 @@ are serialised by a PostgreSQL advisory lock.
 | `fetch-solcast` | every 3 h (01, 04, 07, 10, 13, 16, 19, 22) | Solcast PV forecast (respects `SOLCAST_DAILY_LIMIT`, even with `-force`) |
 | `aggregator` | every 15 min | Measured PV, consumption, grid and battery level (30 min means) from the local recorder. Where the recording has no battery level it stores the measured one. `-since 2024-01-01` rebuilds the four 30-minute tables from that day after a history import |
 | `plan` | daily 14:00 | Builds the plan for the next 24–48 h from the current battery level, stores it and prints it. `-soc 55` (what-if, not stored), `-dry-run` (the stored plan and what control would write), `-json` |
-| `plan-check` | every 15 min (at minutes 7/22/37/52) | Compares the measured battery level with the level the stored plan expected now; a difference above *Replan when the battery is more than (%)* builds a new plan (AI plan: replanned by the AI, otherwise by the optimiser) |
+| `plan-check` | every 15 min (at minutes 7/22/37/52) | Compares the measured battery level with the level the stored plan expected now; a difference above *Replan when the battery is more than (%)* builds a new plan (AI plan: replanned by the AI, otherwise by the optimiser). It also makes up for a failed `plan` run |
 | `apply-plan` | every minute | Writes the stored plan's mode for the current half hour to the work-mode slot (a manual override or an AI plan takes priority) |
 
 The jobs decide for themselves whether an API call is due, using the cached data, Solcast's daily limit
@@ -782,6 +797,7 @@ never late). The plan job turns yellow after 26 h, so one missed 14:00 run shows
 | `SOLCAST_DAILY_LIMIT` | `8` | Maximum forecast calls per UTC day |
 | `DATABASE_URL` | (unset) | The PostgreSQL database, e.g. `postgres://solar:…@db:5432/solar?sslmode=disable`. When unset it is built from `POSTGRES_HOST` (`localhost`), `POSTGRES_PORT` (`5432`), `POSTGRES_DB` (`solar`), `POSTGRES_USER` (`solar`), `POSTGRES_PASSWORD` and `POSTGRES_SSLMODE` (`disable`) |
 | `CONTROL_ENABLED` | `true` | `false` makes the instance read-only towards the house (staging): inverter and charger writes are refused, and the guard, car and MQTT loops don't start |
+| `OPTIMIZER_URL` | `http://localhost:7050` | evcc's optimizer, which makes the battery plan (`http://optimizer:7050` in the Compose stack) |
 | `PRICES_ENABLED` | `true` | Fetch and show electricity prices |
 | `PRICE_AREA` | `DK2` | Spot price area (DK1 = west of Storebælt, DK2 = east); used until an area is saved on the settings page, and must match the grid operator's area |
 | `GRID_OPERATOR` | `Cerius` | Only used to seed the grid operator on first start; afterwards it's set on the settings page |

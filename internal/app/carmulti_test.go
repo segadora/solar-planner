@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"solar-planner/internal/charger"
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/planner"
 )
 
@@ -521,7 +522,7 @@ func TestAStaleCarKeepsItsPlannedCharging(t *testing.T) {
 func TestANeverReportingCarsWindowEnds(t *testing.T) {
 	a, y := yardApp(t)
 	ps := a.Planner.Store()
-	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Prices: flatPrices}, ps)
+	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: flatPrices}, ps)
 	if _, err := a.DB.Exec(`UPDATE cars SET soc = NULL, soc_at = NULL, seen_at = NULL WHERE id = $1`, red); err != nil {
 		t.Fatal(err)
 	}

@@ -43,7 +43,13 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      # The same image as in docker-compose.yml.
+      optimizer:
+        image: evcc/optimizer:9f8c9d284be8d46ca61ad22cab6bdab520b7527b@sha256:0b07c2393c30257178b5dff86fca0ac9f8940d62743ef8606d424584edcd09b4
+        ports:
+          - 7050:7050
     env:
+      TEST_OPTIMIZER_URL: http://localhost:7050
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@v7.0.1

@@ -18,6 +18,7 @@ import (
 	"solar-planner/internal/appconfig"
 	"solar-planner/internal/charger"
 	"solar-planner/internal/db"
+	"solar-planner/internal/evopt"
 	"solar-planner/internal/forecast"
 	"solar-planner/internal/growatt"
 	"solar-planner/internal/guard"
@@ -248,8 +249,9 @@ func Open() (*App, error) {
 			return nil, err
 		}
 		cfg := planner.Config{
-			Location: a.Location,
-			Prices:   a.Prices.Prices,
+			Location:  a.Location,
+			Prices:    a.Prices.Prices,
+			Optimizer: evopt.New(Env("OPTIMIZER_URL", "")),
 			LoadHistory: func(from, to time.Time) ([]planner.LoadPoint, error) {
 				pts, err := a.history(solar.TopicLoad, from, to)
 				if err != nil {

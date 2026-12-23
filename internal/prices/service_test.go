@@ -557,7 +557,7 @@ func spotHours(start time.Time, n int) []SpotPrice {
 	return ps
 }
 
-// The forecast fills DefaultForecastHours (12) after the last published
+// The forecast fills DefaultForecastHours (48) after the last published
 // price, a set reach otherwise, and never overlaps a published price.
 func TestPricesForecastReach(t *testing.T) {
 	s, st, _ := newTestService(t, "Radius")
@@ -589,8 +589,8 @@ func TestPricesForecastReach(t *testing.T) {
 		}
 		return
 	}
-	if spot, fc, last := count(); spot != 6 || fc != 12*4 || !last.Equal(known.Add(12*time.Hour)) {
-		t.Fatalf("default reach: %d published, %d forecast to %v; want 6, 48 to %v", spot, fc, last, known.Add(12*time.Hour))
+	if spot, fc, last := count(); spot != 6 || fc != 48*4 || !last.Equal(known.Add(48*time.Hour)) {
+		t.Fatalf("default reach: %d published, %d forecast to %v; want 6, 192 to %v", spot, fc, last, known.Add(48*time.Hour))
 	}
 	s.SetForecastHours(3)
 	if _, fc, _ := count(); fc != 3*4 {
@@ -603,10 +603,9 @@ func TestPricesForecastReach(t *testing.T) {
 	}
 }
 
-// Once tomorrow's spot prices are published the planner no longer uses the
-// forecast (the plan ends where the published prices end), but it is still
-// fetched on its usual cadence: the Prices tab shows days 3–7.
-func TestForecastUnusedButFetchedOnceTomorrowPublished(t *testing.T) {
+// Once tomorrow's spot prices are published the forecast goes on after them,
+// and is fetched on its usual cadence.
+func TestForecastFollowsPublishedTomorrow(t *testing.T) {
 	s, st, _ := newTestService(t, "Radius")
 	s.SetCarnotKey("key", "user")
 	calls := 0
@@ -626,13 +625,13 @@ func TestForecastUnusedButFetchedOnceTomorrowPublished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range ps {
-		if p.Forecast {
-			t.Fatalf("forecast interval at %v with tomorrow published", p.Start)
-		}
+	if len(ps) != 48+24*4 {
+		t.Fatalf("%d intervals, want 48 published hours and 24 forecast hours in quarters", len(ps))
 	}
-	if len(ps) != 48 {
-		t.Fatalf("%d intervals, want the 48 published hours", len(ps))
+	for i, p := range ps {
+		if p.Forecast != (i >= 48) || i > 0 && !p.Start.Equal(ps[i-1].End) {
+			t.Fatalf("interval %d at %v: forecast %v, after one ending %v", i, p.Start, p.Forecast, ps[max(i-1, 0)].End)
+		}
 	}
 	if err := s.FetchCarnot(false); err != nil || calls != 1 {
 		t.Fatalf("FetchCarnot(false) = %v after %d calls, want a fetch", err, calls)

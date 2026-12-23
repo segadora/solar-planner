@@ -15,6 +15,10 @@
   tests are skipped; a throwaway one:
   `docker run -d --name solar-test-pg -e POSTGRES_USER=solar -e POSTGRES_PASSWORD=solar -p 127.0.0.1:5432:5432 postgres:19-alpine`)
   and, for changes under web/, `npm --prefix web run typecheck && npm --prefix web test`.
+- The battery plan comes from evcc's optimizer (`internal/evopt`, `internal/planner/optimizer.go`); there is
+  no planner to fall back to. Tests use the fake in `internal/evopt/evopttest`; `TestRealOptimizer` runs
+  against the real one when `TEST_OPTIMIZER_URL` is set (start the image `docker-compose.yml` pins with
+  `-p 127.0.0.1:7050:7050`). CI uses the same image: change both together.
 - Before every commit of Go code, run the CI's linter too (the `lint` job
   fails the workflow on any finding, e.g. an unchecked error):
   `docker run --rm -v "$PWD":/src -w /src -e GOTOOLCHAIN=auto -v solar-golangci-cache:/root/.cache golangci/golangci-lint:v2.16 golangci-lint run --timeout 10m ./...`
