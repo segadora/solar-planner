@@ -23,7 +23,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ . ./cmd/... && mkdir /bridge /zaptec && mv /out/mercedes-bridge /bridge/ && mv /out/zaptec-bridge /zaptec/
 
 # ---- the Mercedes bridge: its own image (--target mercedes-bridge) -------------
-FROM alpine:3.24 AS mercedes-bridge
+FROM alpine:3.25 AS mercedes-bridge
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
 COPY --from=build /bridge/ /usr/local/bin/
 RUN adduser -D -H -u 1000 app && mkdir /data && chown app /data
@@ -33,7 +33,7 @@ ENV TZ=Europe/Copenhagen
 CMD ["mercedes-bridge", "run"]
 
 # ---- the Zaptec bridge: its own image (--target zaptec-bridge) -----------------
-FROM alpine:3.24 AS zaptec-bridge
+FROM alpine:3.25 AS zaptec-bridge
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
 COPY --from=build /zaptec/ /usr/local/bin/
 RUN adduser -D -H -u 1000 app
@@ -42,7 +42,7 @@ ENV TZ=Europe/Copenhagen
 CMD ["zaptec-bridge"]
 
 # ---- runtime -------------------------------------------------------------------
-FROM alpine:3.24
+FROM alpine:3.25
 # The base tag can lag behind security fixes in the Alpine repos (CVE scans
 # flag the stale libcrypto3/libssl3/zlib otherwise), so upgrade on every build.
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
