@@ -399,7 +399,7 @@ func (a *App) BuildPlanDoc(soc float64) (*planner.Doc, error) {
 	if a.Planner == nil {
 		return nil, errPricesOff
 	}
-	known, current := soc >= 0, planner.LoadFirst
+	known := soc >= 0
 	if !known && a.hasInverter() {
 		st, err := a.inverter().Status()
 		switch {
@@ -409,13 +409,12 @@ func (a *App) BuildPlanDoc(soc float64) (*planner.Doc, error) {
 			log.Printf("plan: battery level unknown: %v", err)
 		default:
 			soc, known = st.SOCPercent, st.SOCKnown
-			current = CurrentMode(st, time.Now().In(a.Location))
 		}
 	}
 	if !known {
 		soc = 0
 	}
-	doc, err := a.Planner.Build(soc, known, current, a.carPlanInputs()...)
+	doc, err := a.Planner.Build(soc, known, a.carPlanInputs()...)
 	if err != nil {
 		return nil, err
 	}

@@ -28,32 +28,20 @@ type Settings struct {
 
 	MinSOC       float64 `json:"min_soc"`        // % Load first stops discharging here
 	RoundTripEff float64 `json:"round_trip_eff"` // % energy out / energy in
-	WearCost     float64 `json:"wear_cost"`      // kr per kWh discharged from the battery
 	SellFee      float64 `json:"sell_fee"`       // extra kr/kWh off the sell price (spot minus the feed-in tariff) when exporting
-	SwitchCost   float64 `json:"switch_cost"`    // kr penalty per mode change (fewer, longer periods)
 
-	GridFirstEnabled bool    `json:"grid_first_enabled"`
-	GridFirstRate    float64 `json:"grid_first_rate"` // % discharge rate
-	GridFirstStop    float64 `json:"grid_first_stop"` // % stop discharge SOC
+	// Grid first sells at full power down to Floor, as the optimizer plans it.
+	GridFirstEnabled bool `json:"grid_first_enabled"`
 
 	LoadDays      int     `json:"load_days"`       // days of history used for expected load
 	DefaultLoadKW float64 `json:"default_load_kw"` // used where there is no history
 
-	// Daily full charge: once per calendar day the battery must reach 100 %
-	// (LFP balancing). A plan starting mid-day keeps the day's full charge
-	// unless the battery was already above FullSOC today or 100 % is out of reach
-	// before midnight; a day the plan ends before midnight is excused. The optimiser picks the cheapest moment — cheap
-	// night hours from the grid, or free solar surplus. Control writes stop
-	// charge 100 % only while the plan is charging; the rest of the day
-	// MaxStopCharge caps the battery again.
-	FullCharge bool `json:"full_charge"`
-
-	// FastRate flips the charge-rate preference: by default the plan charges
-	// with the gentlest rate within 1 kr of the cheapest; with FastRate it
-	// prefers the fastest, which concentrates the charge in the cheapest
-	// hours. At inverter-limited rates (≤0.4C for a 25 kWh pack) the extra
-	// battery stress is negligible, so this is a cost lever, not a wear one.
-	FastRate bool `json:"fast_rate"`
+	// Daily full charge (LFP balancing): the battery is charged to 100 % from
+	// FullChargeFrom ("HH:MM", local time) every day, whatever the prices;
+	// the optimizer plans the rest around it. MaxStopCharge caps the battery
+	// outside it.
+	FullCharge     bool   `json:"full_charge"`
+	FullChargeFrom string `json:"full_charge_from"`
 
 	// PVForecast is the Solcast estimate the plan is built on: "p10"
 	// (pessimistic), "p50" (the median) or "p90" (optimistic). Empty is
@@ -170,6 +158,20 @@ func (s Settings) CarDeadline(now time.Time) (time.Time, bool) {
 	return t, true
 }
 
+// DefaultFullChargeFrom is when the daily full charge starts: late in the
+// night tariff, so the battery is full as the day's prices begin.
+const DefaultFullChargeFrom = "04:00"
+
+// fullChargeStart is when the daily full charge starts on t's day.
+func (s Settings) fullChargeStart(t time.Time) time.Time {
+	h, m, ok := parseClock(s.FullChargeFrom)
+	if !ok {
+		h, m, _ = parseClock(DefaultFullChargeFrom)
+	}
+	y, mo, d := t.Date()
+	return time.Date(y, mo, d, h, m, 0, 0, t.Location())
+}
+
 // parseClock reads "HH:MM" (24 h).
 func parseClock(v string) (h, m int, ok bool) {
 	t, err := time.Parse("15:04", strings.TrimSpace(v))
@@ -187,13 +189,11 @@ func DefaultSettings() Settings {
 		MaxStopCharge: 90,
 		MinSOC:        10,
 		RoundTripEff:  90,
-		WearCost:      0.10,
 		SellFee:       0.05,
-		SwitchCost:    0.2,
-		GridFirstRate: 100,
-		GridFirstStop: 10,
 		LoadDays:      14,
 		DefaultLoadKW: 0.6,
+
+		FullChargeFrom: DefaultFullChargeFrom,
 
 		ControlSlot: 1,
 		SOCDriftPct: DefaultSOCDriftPct,
@@ -387,9 +387,7 @@ func plannerFromForm(f url.Values, st *Settings) error {
 	var days float64
 	for _, err := range []error{
 		num("round_trip_eff", &st.RoundTripEff, 50, 100),
-		num("wear_cost", &st.WearCost, 0, 5),
 		num("sell_fee", &st.SellFee, -1, 5),
-		num("switch_cost", &st.SwitchCost, 0, 50),
 		num("load_days", &days, 1, 60),
 		num("default_load_kw", &st.DefaultLoadKW, 0, 50),
 		num("soc_drift_pct", &st.SOCDriftPct, 1, 100),
@@ -423,7 +421,13 @@ func plannerFromForm(f url.Values, st *Settings) error {
 	}
 	st.LoadDays = int(days)
 	st.FullCharge = f.Get("full_charge") == "on"
-	st.FastRate = f.Get("fast_rate") == "on"
+	if f.Has("full_charge_from") {
+		h, m, ok := parseClock(f.Get("full_charge_from"))
+		if !ok {
+			return fmt.Errorf("full_charge_from must be a time of day (HH:MM)")
+		}
+		st.FullChargeFrom = fmt.Sprintf("%02d:%02d", h, m)
+	}
 	// Optional like the car fields: a form without it keeps the saved choice.
 	if f.Has("pv_forecast") {
 		v := f.Get("pv_forecast")
@@ -457,8 +461,6 @@ func inverterFromForm(f url.Values, st *Settings) error {
 		num("max_charge_rate", &st.MaxChargeRate, 10, 100),
 		num("max_stop_charge", &st.MaxStopCharge, 10, 100),
 		num("min_soc", &st.MinSOC, 0, 90),
-		num("grid_first_rate", &st.GridFirstRate, 10, 100),
-		num("grid_first_stop", &st.GridFirstStop, 0, 100),
 	} {
 		if err != nil {
 			return err

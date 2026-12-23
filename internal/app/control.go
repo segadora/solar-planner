@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"solar-planner/internal/appconfig"
+	"solar-planner/internal/evopt"
 	"solar-planner/internal/growatt"
+	"solar-planner/internal/jobs"
 	"solar-planner/internal/planner"
 	"solar-planner/internal/solar"
 )
@@ -318,8 +320,10 @@ type DesiredMode struct {
 	// treats Battery first with a stop at or below the measured level as one.
 	Hold           bool
 	BFRate, BFStop float64
-	GFRate, GFStop float64
-	Source         string // plan | manual | guard | ai | car; "+car" when adjusted for car charging, "+floor" when held at the floor
+	// FullCharge is the daily full charge: it fills the battery to 100 %,
+	// past MaxStopCharge.
+	FullCharge bool
+	Source     string // plan | manual | guard | ai | car; "+car" when adjusted for car charging, "+floor" when held at the floor
 	// LoadKW is the plan slot's expected house load, 0 without a plan slot.
 	// With the measured load it sets the highest charge rate the fuse carries
 	// (planner.Settings.GuardRateCap).
@@ -402,19 +406,22 @@ var errGuardStale = errors.New("guard action overtaken by a reset")
 // desiredFromPlan is the automatic plan's request for the current half hour.
 func desiredFromPlan(p *planner.Plan, set planner.Settings) DesiredMode {
 	s := p.Slots[0]
-	d := DesiredMode{Mode: s.Mode, BFRate: p.BFRate, BFStop: p.BFStop,
-		GFRate: set.GridFirstRate, GFStop: set.GridFirstStop, Source: "plan",
+	d := DesiredMode{Mode: s.Mode, BFRate: s.Rate, BFStop: s.Stop, FullCharge: s.FullCharge,
+		Source:     "plan",
 		SlotEndSOC: s.SOC1}
-	// A Battery first half hour that doesn't charge is a hold: the plan's
-	// stop charge (e.g. 90) would otherwise pull grid energy in.
-	d.Hold = s.Mode == planner.BatteryFirst && !s.Charging
+	// A Battery first half hour that doesn't charge is a hold. The daily full
+	// charge isn't one: a battery that is behind the plan still charges.
+	d.Hold = s.Mode == planner.BatteryFirst && !s.Charging && !s.FullCharge
+	if s.Hold { // the car has the half hour
+		d.Hold = true
+	}
 	return d
 }
 
 // desiredFromOverride is the override's request for now. ok is false when an
 // AI override has no block covering the current half hour (fall back to plan).
 func desiredFromOverride(ov *planner.Override, set planner.Settings, now time.Time) (DesiredMode, bool) {
-	d := DesiredMode{GFRate: set.GridFirstRate, GFStop: set.GridFirstStop}
+	d := DesiredMode{}
 	if ov.Kind == "ai" {
 		for _, b := range ov.Blocks {
 			if now.Before(b.Start) || !now.Before(b.End) {
@@ -694,6 +701,10 @@ func (a *App) applyDesired(d DesiredMode, now time.Time, dry bool, slot *planner
 // switching off and on).
 const guardCapHysteresisKW = 0.5
 
+// stopHysteresisPct is how far the battery may drop below the level a plan's
+// charge reached before it charges again.
+const stopHysteresisPct = 1.0
+
 // currentChargeRate is the Battery first charge rate (%) the inverter is
 // effectively charging at: its battery_first_charge_rate when grid charging is
 // in effect, else 0. Grid charging is not in effect when the inverter reports
@@ -857,16 +868,20 @@ func decide(d DesiredMode, now time.Time, set planner.Settings, st *solar.Status
 				stop = 90
 			}
 		}
-		// Daily full charge: a plan charging slot may fill the battery to
-		// 100 % (cell balancing), past MaxStopCharge. The window is planned
-		// in the cheapest pre-dawn hours, where no solar competes; the rest
-		// of the day the cap holds again.
-		if set.FullCharge && strings.HasPrefix(d.Source, "plan") {
+		// The daily full charge fills the battery to 100 % (cell
+		// balancing), past MaxStopCharge; the rest of the day the cap holds.
+		if d.FullCharge {
 			stop = 100
 		} else if stop > set.MaxStopCharge && set.MaxStopCharge > 0 {
 			stop = set.MaxStopCharge
 		}
 		if socOK && stop <= st.SOCPercent {
+			hold = true
+		}
+		// A plan's charge that reached its level holds from there. The level
+		// then drops a percent now and then; charging again for that would
+		// switch grid charging on and off every minute, so it waits for more.
+		if socOK && strings.HasPrefix(d.Source, "plan") && sameValue(gcCur, "Disabled") && stop-st.SOCPercent <= stopHysteresisPct {
 			hold = true
 		}
 		stopNow = stop
@@ -1033,18 +1048,10 @@ func decide(d DesiredMode, now time.Time, set planner.Settings, st *solar.Status
 			wide = append(wide, write{Topic: gridChargeTopic, Value: "Enabled", From: gcCur, Verify: true})
 		}
 	case planner.GridFirst:
-		rate, stop := d.GFRate, d.GFStop
-		if rate <= 0 {
-			rate = set.GridFirstRate
-		}
-		if stop <= 0 {
-			stop = set.GridFirstStop
-		}
-		if f := set.Floor(); stop < f {
-			stop = f // never discharge to the grid below the floor
-		}
-		num("grid_first_discharge_rate", rate)
-		num("grid_first_stop_discharge", stop)
+		// Full power down to the floor, as the plan assumes. The inverter
+		// takes no stop level below 1 %.
+		num("grid_first_discharge_rate", 100)
+		num("grid_first_stop_discharge", math.Max(1, set.Floor()))
 	}
 
 	// The slots, in an order that never runs a half-written one: every slot
@@ -1366,6 +1373,9 @@ func (a *App) PlanCheckJob() (string, error) {
 		return "", err
 	}
 	reason, rebuild := planCheck(st.SOCPercent, p, cur)
+	if !rebuild && a.planMissed(p) {
+		reason, rebuild = "the last plan run failed", true
+	}
 	if !rebuild {
 		return "", fmt.Errorf("%w: %s", errOnTrack, reason)
 	}
@@ -1374,6 +1384,22 @@ func (a *App) PlanCheckJob() (string, error) {
 		return "", fmt.Errorf("replan: %w", err)
 	}
 	return fmt.Sprintf("%s — replanned: %s", reason, msg), nil
+}
+
+// planMissed reports whether the latest plan run failed and p is older than
+// it: the plan runs once a day, so the check makes up for a run that found the
+// optimizer (or the prices) down.
+func (a *App) planMissed(p *planner.Plan) bool {
+	if a.Jobs == nil {
+		return false
+	}
+	hs, err := a.Jobs.Health(time.Now())
+	if err != nil {
+		log.Printf("plan-check: read the plan job's last run: %v", err)
+		return false
+	}
+	h := hs["plan"]
+	return h.HasRun && h.Last.Status == jobs.Failed && p.CreatedAt.Before(h.Last.Started)
 }
 
 // planCheck says whether the drift check rebuilds the plan, and why. A plan
@@ -1388,6 +1414,26 @@ func planCheck(measured float64, p *planner.Plan, cur planner.Settings) (string,
 		return fmt.Sprintf("battery %.0f %%, planned %.0f %% (limit %.0f %%)", measured, p.SOC, limit), false
 	}
 	return fmt.Sprintf("battery %.0f %% vs planned %.0f %% (limit %.0f %%)", measured, p.SOC, limit), true
+}
+
+// applyWithoutPlan runs the inverter while the last plan has run out and the
+// optimizer gives no new one: the override if there is one, else Load first
+// with the planner's slot off. Slot 1 repeats every day, so leaving it would
+// run yesterday's charging again.
+func (a *App) applyWithoutPlan(ov *planner.Override, set planner.Settings, now time.Time) (string, error) {
+	if a.guardTripped() {
+		return "the guard's action", nil
+	}
+	if ov != nil && ov.Active(now) {
+		if od, ok := desiredFromOverride(ov, set, now); ok {
+			return a.applyDesired(od, now, false, nil)
+		}
+	}
+	if !set.AutoControl {
+		return "the inverter's own settings", nil
+	}
+	d := DesiredMode{Mode: planner.LoadFirst, Source: "no plan", Release: true}
+	return a.applyDesired(d, now, false, nil)
 }
 
 // ApplyPlanJob reconciles the inverter's work mode slots with the current plan,
@@ -1413,6 +1459,13 @@ func (a *App) ApplyPlanJob() (string, error) {
 	}
 
 	p, err := a.CurrentPlan()
+	if errors.Is(err, evopt.ErrUnavailable) {
+		msg, werr := a.applyWithoutPlan(ov, set, now)
+		if werr != nil {
+			return "", errors.Join(err, werr)
+		}
+		return "", fmt.Errorf("%w; running %s", err, msg)
+	}
 	if err != nil {
 		return "", err
 	}

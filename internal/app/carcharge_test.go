@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"solar-planner/internal/charger"
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/planner"
 	"solar-planner/internal/prices"
 	"solar-planner/internal/zaptec"
@@ -375,7 +376,7 @@ func TestCarTargetIsAtLeast80(t *testing.T) {
 	for _, limit := range []float64{0, 60} {
 		a := chargeApp(t, srv)
 		a.Car.loop = true // the web server: plans from its own car state
-		a.Planner = planner.NewService(planner.Config{Location: time.UTC, Prices: flatPrices}, a.Planner.Store())
+		a.Planner = planner.NewService(planner.Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: flatPrices}, a.Planner.Store())
 		carMu.Lock()
 		a.Car.MaxSOC = limit
 		carMu.Unlock()
@@ -554,7 +555,7 @@ func TestCarReplanFollowsThePlug(t *testing.T) {
 	a := chargeApp(t, srv)
 	a.Car.loop = true // the web server: plans from its own car state
 	ps := a.Planner.Store()
-	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Prices: flatPrices}, ps)
+	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: flatPrices}, ps)
 	setSOC(a, 50)
 	storePlanSlots(a, time.Now().In(a.Location), false, false) // made before the car was plugged in
 
@@ -580,7 +581,7 @@ func TestCarReplanWaitsForTheSOC(t *testing.T) {
 	a := chargeApp(t, srv)
 	a.Car.loop = true // the web server: plans from its own car state
 	ps := a.Planner.Store()
-	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Prices: flatPrices}, ps)
+	a.Planner = planner.NewService(planner.Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: flatPrices}, ps)
 	storePlan(a, time.Now().In(a.Location), false) // car charging later, SOC not read yet
 
 	a.carCheck(context.Background(), time.Now().In(a.Location))

@@ -5,6 +5,7 @@
 package planner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -24,6 +25,8 @@ type Config struct {
 	LoadHistory func(from, to time.Time) ([]LoadPoint, error)
 	// SOCHistory returns measured battery state of charge as 30 min means (%), keyed by period end.
 	SOCHistory func(from, to time.Time) ([]SOCPoint, error)
+	// Optimizer makes the battery plan; without one there is no plan.
+	Optimizer Optimizer
 }
 
 type Service struct {
@@ -148,6 +151,8 @@ type SlotView struct {
 	Source       string // auto | manual | ai | guard
 	Current      bool
 	Rate         float64 // Battery first charge rate (%) used for this half-hour
+	// Stop is the Battery first stop charge (%), HoldStop while holding.
+	Stop float64 `json:"-"`
 
 	// The car in a slot it charges in (CarKW > 0): its charging speed in
 	// percent, and its level at the slot's start and end (CarSOCKnown: the
@@ -291,7 +296,9 @@ func carSlotCost(s Slot, kw float64) float64 {
 // planCar sets CarKW (and the hold, unless the settings leave the battery
 // alone) on the slots that charge the car: need
 // kWh from the grid in one unbroken session at full power, the cheapest one
-// that ends by the ready-by deadline. It starts now when the car is already
+// that ends by the ready-by deadline. Without a deadline a session at published
+// prices goes before one at forecast prices, or the car could be put off for a
+// cheap forecast day after day. It starts now when the car is already
 // charging, or when no session can cover the need in time (it then runs on
 // past the deadline). It returns the plan notes and the energy left
 // unplanned (the horizon is too short).
@@ -302,7 +309,7 @@ func planCar(st Settings, slots []Slot, need, soc float64, now time.Time, chargi
 	free := func(i int) bool { return slots[i].CarKW <= 0 }
 	start := 0
 	if !charging {
-		best, found := math.Inf(1), false
+		best, found, guess := math.Inf(1), false, false
 		for i := range slots {
 			left, cost, end := need, 0.0, i
 			for ; end < len(slots) && left > 0.005 && free(end); end++ {
@@ -313,9 +320,13 @@ func planCar(st Settings, slots []Slot, need, soc float64, now time.Time, chargi
 			if left > 0.005 || hasDeadline && slots[end-1].End.After(deadline) {
 				continue
 			}
+			forecast := !hasDeadline && slots[end-1].Forecast
+			if found && forecast && !guess {
+				continue
+			}
 			// Equal prices: the earlier session wins.
-			if cost < best-1e-9 {
-				start, best, found = i, cost, true
+			if cost < best-1e-9 || guess && !forecast {
+				start, best, found, guess = i, cost, true, forecast
 			}
 		}
 		// Too late for the deadline: the first gap the whole session fits
@@ -372,29 +383,22 @@ func planCar(st Settings, slots []Slot, need, soc float64, now time.Time, chargi
 	return []string{msg}, need
 }
 
-// FullSOC is the measured level the battery must have been above for a day
-// to need no full charge any more: one that got close (a night charge that
-// ended at 97 %) is not worth topping up from the grid at day prices.
-const FullSOC = 90.0
-
-// fullToday reports whether the battery has been above FullSOC since local
-// midnight: the measured level now, or a stored half hour of today. A plan
-// built after that (a replan, the 14:00 run) must not ask for a full charge;
-// one built before it must keep it.
-func (s *Service) fullToday(now time.Time, socPct float64, socKnown bool) (bool, error) {
-	if socKnown && socPct > FullSOC {
+// fullyCharged reports whether the battery has been full since today's full
+// charge started: the measured level now, or a stored half hour. A replan after
+// that must not fill it again.
+func (s *Service) fullyCharged(st Settings, now time.Time, socPct float64, socKnown bool) (bool, error) {
+	if !st.FullCharge {
+		return false, nil
+	}
+	if socKnown && socPct >= fullSOC {
 		return true, nil
 	}
-	y, m, d := now.Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	// soc_history is keyed by period end: the half hour ending 00:30 is the
-	// first of today.
-	pts, err := s.store.SOC(midnight, now)
+	pts, err := s.store.SOC(st.fullChargeStart(now), now)
 	if err != nil {
 		return false, err
 	}
 	for _, p := range pts {
-		if p.Pct > FullSOC {
+		if p.Pct >= fullSOC {
 			return true, nil
 		}
 	}
@@ -404,10 +408,9 @@ func (s *Service) fullToday(now time.Time, socPct float64, socKnown bool) (bool,
 // Plan builds the suggestion from the current battery level and renders it for
 // now. It is the what-if path (`plan -soc 55`): nothing is stored.
 // socPct is the current battery level; when socKnown is false a fallback of
-// 50 % is used and a warning is shown. current is the mode the inverter runs
-// now (changing it has a switch cost).
-func (s *Service) Plan(socPct float64, socKnown bool, current Mode) (*Plan, error) {
-	doc, err := s.Build(socPct, socKnown, current)
+// 50 % is used and a warning is shown.
+func (s *Service) Plan(socPct float64, socKnown bool) (*Plan, error) {
+	doc, err := s.Build(socPct, socKnown)
 	if err != nil {
 		return nil, err
 	}
@@ -421,7 +424,7 @@ func (s *Service) Plan(socPct float64, socKnown bool, current Mode) (*Plan, erro
 // which is the whole point of planning only at each plan run. cars is the car
 // charging input: each plugged-in car that waits to charge is charged in the
 // plan's cheapest hours, one car at a time.
-func (s *Service) Build(socPct float64, socKnown bool, current Mode, cars ...CarInput) (Doc, error) {
+func (s *Service) Build(socPct float64, socKnown bool, cars ...CarInput) (Doc, error) {
 	st, err := s.store.Settings()
 	if err != nil {
 		return Doc{}, err
@@ -429,10 +432,9 @@ func (s *Service) Build(socPct float64, socKnown bool, current Mode, cars ...Car
 	loc := s.cfg.Location
 	now := time.Now().In(loc)
 	start := now.Truncate(30 * time.Minute)
-	// The plan covers the published prices: the fetch window is the largest
-	// the day-ahead market can have (today plus tomorrow), and the slot loop
-	// stops at the last priced half hour, so the plan ends where Energi Data
-	// Service's prices end.
+	// The plan covers up to 48 hours: the published prices, then Carnot's
+	// forecast as far as it reaches. The slot loop stops at the last priced
+	// half hour.
 	end := start.Add(48 * time.Hour)
 
 	p := &Plan{Settings: st, SOC: socPct, SOCKnown: socKnown}
@@ -560,32 +562,28 @@ func (s *Service) Build(socPct float64, socKnown bool, current Mode, cars ...Car
 			SOC: car.SOC, SOCKnown: car.SOCKnown && !car.Assumed})
 	}
 
-	fullToday := false
-	if st.FullCharge {
-		if fullToday, err = s.fullToday(now, p.SOC, socKnown); err != nil {
-			return Doc{}, fmt.Errorf("soc history: %w", err)
-		}
+	charged, err := s.fullyCharged(st, now, p.SOC, socKnown)
+	if err != nil {
+		return Doc{}, fmt.Errorf("soc history: %w", err)
 	}
-	r := optimizeFull(st, slots, p.SOC, current, fullToday)
-	// The optimiser's rate and stop apply to every slot it charges in; the
-	// per-slot copies are what the override overlay and the renderer work on.
-	// The rate is the one the fuse carries next to that slot's load (the
-	// model applied the same cap, with a planned car counted too), so the
-	// plan shows what will be written. Held slots keep the hold: their stop
-	// is below the battery level.
-	rates := make([]float64, len(slots))
-	stops := make([]float64, len(slots))
-	for i := range slots {
-		rates[i], stops[i] = st.capSlot(r.BFRate, slots[i]), r.BFStop
-		if slots[i].Hold {
-			stops[i] = HoldStop
+	d, err := optimize(context.Background(), s.cfg.Optimizer, st, slots, p.SOC, charged)
+	if err != nil {
+		return Doc{}, err
+	}
+	// The plan's highest rate and stop, for the summaries; every slot has
+	// its own.
+	bfRate, bfStop := math.Min(st.MaxChargeRate, 100), st.MaxStopCharge
+	var rate, stop float64
+	for i, m := range d.Modes {
+		if m == BatteryFirst && d.Stops[i] >= 0 {
+			rate, stop = math.Max(rate, d.Rates[i]), math.Max(stop, d.Stops[i])
 		}
 	}
 	return Doc{
 		CreatedAt: now, SOC: p.SOC, SOCKnown: socKnown,
 		Start: p.Start, End: p.End, Hours: p.Hours,
-		Settings: st, Slots: slots, Modes: r.Modes, Rates: rates, Stops: stops,
-		ChargeRate: r.ChargeRate, StopCharge: r.StopCharge, BFRate: r.BFRate, BFStop: r.BFStop,
+		Settings: st, Slots: slots, Modes: d.Modes, Rates: d.Rates, Stops: d.Stops,
+		ChargeRate: rate, StopCharge: stop, BFRate: bfRate, BFStop: bfStop,
 		ForecastFrom: p.ForecastFrom, LoadDaysFound: p.LoadDaysFound, NoPV: p.NoPV,
 		Warnings: p.Warnings,
 		CarSOC:   carSOC, CarSOCKnown: carPlanned, Cars: planned,
@@ -676,7 +674,7 @@ func (s *Service) renderWith(doc Doc, ov *Override, now time.Time, measured floa
 		// a hold: keep it a hold from the measured level too, instead of
 		// letting its stop charge pull grid energy in.
 		for i, m := range modes {
-			if m == BatteryFirst && !(batteryImport(traj[i], doc.Slots[i]) > 0.01 && traj[i].Charge > 0.01) {
+			if m == BatteryFirst && !doc.Slots[i].FullCharge && !(batteryImport(traj[i], doc.Slots[i]) > 0.01 && traj[i].Charge > 0.01) {
 				stops[i] = HoldStop
 			}
 		}
@@ -757,7 +755,7 @@ func (s *Service) renderWith(doc Doc, ov *Override, now time.Time, measured floa
 		v := SlotView{Slot: sl, Mode: modes[i], Step: stp, SOC0: soc, SOC1: stp.E1 / st.BatteryKWh * 100,
 			Source: sources[i], Current: !now.Before(sl.Start) && now.Before(sl.End)}
 		if v.Mode == BatteryFirst {
-			v.Rate = rates[i]
+			v.Rate, v.Stop = rates[i], stops[i]
 		}
 		soc = v.SOC1
 		v.Charging = v.Mode == BatteryFirst && batteryImport(stp, sl) > 0.01 && stp.Charge > 0.01

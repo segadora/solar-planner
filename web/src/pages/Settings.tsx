@@ -43,17 +43,15 @@ function PlannerSettings({ ps, locked }: { ps: S; locked: boolean }) {
       <CardContent>
         <SettingsForm path="/planner/settings" submit={t('Save settings')} disabled={locked}
           values={{
-            round_trip_eff: ps.round_trip_eff, wear_cost: ps.wear_cost, sell_fee: ps.sell_fee,
-            switch_cost: ps.switch_cost, load_days: ps.load_days,
+            round_trip_eff: ps.round_trip_eff, sell_fee: ps.sell_fee,
+            load_days: ps.load_days,
             default_load_kw: ps.default_load_kw, soc_drift_pct: ps.soc_drift_pct,
-            full_charge: ps.full_charge, fast_rate: ps.fast_rate,
+            full_charge: ps.full_charge, full_charge_from: ps.full_charge_from,
             pv_forecast: ps.pv_forecast || 'p50',
           }}
           note={locked ? <Muted>🔒 {t('Control is locked.')}</Muted> : undefined}>
           <NumberField name="round_trip_eff" label="Round-trip efficiency" unit="%" step="1" />
-          <NumberField name="wear_cost" label="Battery wear" unit="kr/kWh" step="0.01" />
           <NumberField name="sell_fee" label="Sell fee" unit="kr/kWh off spot" step="0.01" />
-          <NumberField name="switch_cost" label="Cost per mode change" unit="kr" step="0.1" />
           <NumberField name="load_days" label="Consumption history" unit="days" step="1" />
           <NumberField name="default_load_kw" label="Load without history" unit="kW" step="0.1" />
           <NumberField name="soc_drift_pct" label="Replan when the battery is more than" unit="%" step="1" min="1" max="100" />
@@ -63,7 +61,7 @@ function PlannerSettings({ ps, locked }: { ps: S; locked: boolean }) {
             { value: 'p90', label: t('P90 (optimistic)') },
           ]} />
           <CheckField name="full_charge" label="Daily full charge" />
-          <CheckField name="fast_rate" label="Prefer the fastest charge rate" />
+          <TextField name="full_charge_from" label="Full charge starts at" type="time" />
         </SettingsForm>
       </CardContent>
     </Card>
@@ -85,7 +83,6 @@ function InverterCard({ ps, locked }: { ps: S; locked: boolean }) {
           values={{
             battery_kwh: ps.battery_kwh, inverter_kw: ps.inverter_kw, max_charge_rate: ps.max_charge_rate,
             max_stop_charge: ps.max_stop_charge, min_soc: ps.min_soc, grid_first_enabled: ps.grid_first_enabled,
-            grid_first_rate: ps.grid_first_rate, grid_first_stop: ps.grid_first_stop,
           }}
           note={locked ? <Muted>🔒 {t('Control is locked.')}</Muted> : undefined}>
           <NumberField name="battery_kwh" label="Battery capacity" unit="kWh" step="0.1" />
@@ -94,8 +91,6 @@ function InverterCard({ ps, locked }: { ps: S; locked: boolean }) {
           <NumberField name="max_stop_charge" label="Max stop charge" unit="%" step="1" min="10" max="100" />
           <NumberField name="min_soc" label="Min battery, Load first" unit="%" step="1" />
           <CheckField name="grid_first_enabled" label="Allow Grid first" />
-          <NumberField name="grid_first_rate" label="Grid first discharge rate" unit="%" step="1" />
-          <NumberField name="grid_first_stop" label="Grid first stop discharge" unit="%" step="1" />
         </SettingsForm>
       </CardContent>
     </Card>
@@ -514,12 +509,12 @@ export default function Settings() {
 
             <ServiceCard id="carnot" title="Carnot" configured={!!c.carnot_api_key} integration={integ('carnot')}>
               <SettingsForm path="/connections/carnot" submit={t('Save Carnot')} successMsg="Saved and verified."
-                values={{ carnot_api_key: c.carnot_api_key || '', carnot_user: c.carnot_user || '', carnot_hours: c.carnot_hours || 12 }}>
+                values={{ carnot_api_key: c.carnot_api_key || '', carnot_user: c.carnot_user || '', carnot_hours: c.carnot_hours || 48 }}>
                 <SecretField name="carnot_api_key" label="API key" />
                 <TextField name="carnot_user" label="User (e-mail)" />
                 <NumberField name="carnot_hours" label="Forecast reach" unit="h" step="1" min="1" max="168" />
                 <Muted className="block">
-                  {t("Carnot's forecast fills this many hours after the last published spot price, and only until tomorrow's prices are published (around 13:00). Once Energi Data Service publishes a price it replaces the forecast, and a plan that used the forecast for those hours is made again.")}
+                  {t("Carnot's forecast fills this many hours after the last published spot price, and a plan covers up to 48 hours in all. Once Energi Data Service publishes a price it replaces the forecast, and a plan that used the forecast for those hours is made again.")}
                 </Muted>
               </SettingsForm>
             </ServiceCard>

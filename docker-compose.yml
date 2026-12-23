@@ -1,5 +1,5 @@
-# A complete Solar Planner instance on one machine: PostgreSQL, the web
-# server, the recorder, the apply-plan loop and every scheduled job, all
+# A complete Solar Planner instance on one machine: PostgreSQL, the
+# battery optimizer, the web server, the recorder, the apply-plan loop and every scheduled job, all
 # running the same image (see Dockerfile) with different commands. The
 # scheduled jobs run with -loop: each runs its job on the cron spec in
 # internal/app/jobs.go, in this container's TZ, and skips runs stopped on
@@ -26,6 +26,7 @@ x-app-env: &app-env
   CONTROL_ENABLED: ${CONTROL_ENABLED:-true}
   PRICES_ENABLED: ${PRICES_ENABLED:-true}
   PRICE_AREA: ${PRICE_AREA:-DK2}
+  OPTIMIZER_URL: ${OPTIMIZER_URL:-http://optimizer:7050}
 
 x-app: &app
   image: solar-planner
@@ -65,6 +66,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
+    restart: unless-stopped
+
+  # evcc's optimizer (https://github.com/evcc-io/optimizer, MIT) makes the
+  # battery plan. It has no releases with a stable API yet, so the image is
+  # pinned to the commit the client in internal/evopt was tested with; run
+  # TestRealOptimizer against a newer one before moving it. It has no
+  # authentication and is not published.
+  optimizer:
+    image: evcc/optimizer:9f8c9d284be8d46ca61ad22cab6bdab520b7527b@sha256:0b07c2393c30257178b5dff86fca0ac9f8940d62743ef8606d424584edcd09b4
     restart: unless-stopped
 
   web:

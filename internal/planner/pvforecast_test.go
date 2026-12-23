@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/forecast"
 	"solar-planner/internal/prices"
 )
@@ -27,7 +28,7 @@ func TestBuildUsesTheChosenPVForecast(t *testing.T) {
 				f(t0)
 			}
 		}
-		svc := NewService(Config{Location: time.UTC,
+		svc := NewService(Config{Location: time.UTC, Optimizer: evopttest.New(t),
 			Prices: func(from, to time.Time) (out []prices.Price, _ error) {
 				half(from, to, func(t0 time.Time) {
 					out = append(out, prices.Price{Start: t0, End: t0.Add(30 * time.Minute), Spot: 0.5, Total: 1})
@@ -42,7 +43,7 @@ func TestBuildUsesTheChosenPVForecast(t *testing.T) {
 				return out, nil
 			},
 		}, store)
-		doc, err := svc.Build(50, true, LoadFirst, CarInput{})
+		doc, err := svc.Build(50, true, CarInput{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +62,7 @@ func TestPVForecastFromForm(t *testing.T) {
 	form := func(v string) url.Values {
 		f := url.Values{}
 		for k, v := range map[string]string{
-			"round_trip_eff": "90", "wear_cost": "0.1", "sell_fee": "0.05", "switch_cost": "0.2",
+			"round_trip_eff": "90", "sell_fee": "0.05",
 			"load_days": "14", "default_load_kw": "0.6", "soc_drift_pct": "10",
 		} {
 			f.Set(k, v)

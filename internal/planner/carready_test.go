@@ -141,7 +141,7 @@ func TestPlanCarDoesNotPauseARunningCharge(t *testing.T) {
 }
 
 func TestCarReadyByForm(t *testing.T) {
-	base := url.Values{"round_trip_eff": {"90"}, "wear_cost": {"0.1"}, "sell_fee": {"0"}, "switch_cost": {"0"},
+	base := url.Values{"round_trip_eff": {"90"}, "sell_fee": {"0"},
 		"load_days": {"14"}, "default_load_kw": {"0.5"}, "soc_drift_pct": {"10"},
 		"car_capacity_kwh": {"60"}, "car_max_kw": {"11"}}
 	f := url.Values{}
@@ -168,7 +168,7 @@ func TestRenderMarksCarSlots(t *testing.T) {
 	st := DefaultSettings()
 	st.CarCapacityKWh, st.CarMaxKW = 60, 11
 	svc, _ := carTestService(t, st)
-	doc, err := svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 50, SOCKnown: true, TargetSOC: 80})
+	doc, err := svc.Build(50, true, CarInput{Plugged: true, SOC: 50, SOCKnown: true, TargetSOC: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestCarRowsShowTheCarsRateAndLevel(t *testing.T) {
 	st := DefaultSettings()
 	st.CarCapacityKWh, st.CarMaxKW = 60, 11
 	svc, _ := carTestService(t, st)
-	doc, err := svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 33, SOCKnown: true, TargetSOC: 80})
+	doc, err := svc.Build(50, true, CarInput{Plugged: true, SOC: 33, SOCKnown: true, TargetSOC: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
