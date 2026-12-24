@@ -22,11 +22,11 @@ type Doc struct {
 	Slots    []Slot    `json:"slots"`
 	Modes    []Mode    `json:"modes"` // the optimiser's decision per slot
 	Rates    []float64 `json:"rates"` // Battery first charge rate per slot
-	Stops    []float64 `json:"stops"` // Battery first stop charge per slot
+	Stops    []float64 `json:"stops"` // Battery first stop charge per slot, HoldStop = hold
 
 	ChargeRate float64 `json:"charge_rate"` // suggested, 0 = not needed
 	StopCharge float64 `json:"stop_charge"`
-	BFRate     float64 `json:"bf_rate"` // what Battery first blocks assume
+	BFRate     float64 `json:"bf_rate"` // what Battery first blocks without their own rate assume
 	BFStop     float64 `json:"bf_stop"`
 
 	// CarSOC is the car's state of charge the plan's car slots start from

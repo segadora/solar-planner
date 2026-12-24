@@ -13,7 +13,7 @@ import (
 func TestEvaluateBlocksPenalisesDroppingCharge(t *testing.T) {
 	st := Settings{
 		BatteryKWh: 25, InverterKW: 10, MinSOC: 15,
-		RoundTripEff: 90, WearCost: 0.05,
+		RoundTripEff: 90,
 	}
 	start := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
 

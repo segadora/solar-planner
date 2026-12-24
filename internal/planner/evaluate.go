@@ -19,8 +19,13 @@ func Simulate(p *Plan, blocks []OverrideBlock) ([]Step, float64) {
 		slots[i] = v.Slot
 		modes[i] = v.Mode
 		rates[i], stops[i] = p.BFRate, p.BFStop
-		if v.Mode == BatteryFirst && v.Rate > 0 {
-			rates[i] = v.Rate
+		if v.Mode == BatteryFirst {
+			if v.Stop != 0 {
+				stops[i] = v.Stop
+			}
+			if v.Rate > 0 {
+				rates[i] = v.Rate
+			}
 		}
 	}
 	for _, b := range blocks {
@@ -33,6 +38,9 @@ func Simulate(p *Plan, blocks []OverrideBlock) ([]Step, float64) {
 				continue
 			}
 			modes[i] = m
+			if stops[i] < 0 {
+				stops[i] = p.BFStop // a planned hold the block replaces
+			}
 			if m == BatteryFirst && b.ChargeRate > 0 {
 				rates[i] = b.ChargeRate
 			}

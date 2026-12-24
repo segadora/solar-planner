@@ -9,6 +9,7 @@ import (
 
 	"solar-planner/internal/activity"
 	"solar-planner/internal/db"
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/planner"
 	"solar-planner/internal/solar"
 )
@@ -111,7 +112,7 @@ func openSharedApp(t *testing.T, dsn string, inv inverterAPI) *App {
 		t.Fatal(err)
 	}
 	return &App{Location: time.UTC, DB: d, Events: ev, inv: inv, sleep: func(time.Duration) {},
-		Planner: planner.NewService(planner.Config{Location: time.UTC, Prices: stubPrices}, st)}
+		Planner: planner.NewService(planner.Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: stubPrices}, st)}
 }
 
 func guardSettings(t *testing.T, a *App, enabled bool) planner.Settings {
@@ -129,7 +130,7 @@ func guardSettings(t *testing.T, a *App, enabled bool) planner.Settings {
 // chargingPlan is the plan the cron job follows: Battery first, charging now.
 func chargingPlan(set planner.Settings) *planner.Plan {
 	return &planner.Plan{Settings: set, SOCKnown: true, BFRate: 50, BFStop: 90,
-		Slots: []planner.SlotView{{Mode: planner.BatteryFirst, Charging: true, Rate: 50}}}
+		Slots: []planner.SlotView{{Mode: planner.BatteryFirst, Charging: true, Rate: 50, Stop: 90}}}
 }
 
 // tripGuard drives the web guard over the limit for the trip delay.

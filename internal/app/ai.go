@@ -322,7 +322,7 @@ func buildPriceAnalysis(slots []planner.SlotView, st planner.Settings) map[strin
 	eff := math.Sqrt(st.RoundTripEff / 100)
 	breakEven := 0.0
 	if eff > 0 && avgPrice > 0 {
-		breakEven = round2(avgPrice/(eff*eff) + st.WearCost)
+		breakEven = round2(avgPrice / (eff * eff))
 	}
 
 	return map[string]any{
@@ -336,14 +336,13 @@ func buildPriceAnalysis(slots []planner.SlotView, st planner.Settings) map[strin
 		"most_expensive_windows":           expensiveWindows,
 		"break_even": map[string]any{
 			"round_trip_eff_pct":           st.RoundTripEff,
-			"wear_cost_kr_kwh":             st.WearCost,
 			"sell_fee_kr_kwh":              st.SellFee,
 			"avg_import_break_even_kr_kwh": breakEven,
-			"formula":                      "cost per delivered kWh = buy_price / (round_trip_eff_pct/100) + wear_cost_kr_kwh",
+			"formula":                      "cost per delivered kWh = buy_price / (round_trip_eff_pct/100)",
 		},
 		"note": "Cheapest hours are not automatically the right hours to charge: " +
 			"stored energy must cover consumption before the next cheap window. " +
-			"Compare the buy price plus losses and wear with the price of the " +
+			"Compare the buy price plus losses with the price of the " +
 			"imports the charge displaces (see by_day peak prices).",
 	}
 }

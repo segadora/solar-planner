@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"solar-planner/internal/evopt/evopttest"
 	"solar-planner/internal/prices"
 )
 
@@ -16,7 +17,7 @@ func carTestService(t *testing.T, st Settings) (*Service, []Slot) {
 	if err := store.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(Config{Location: time.UTC, Prices: func(from, to time.Time) ([]prices.Price, error) {
+	svc := NewService(Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: func(from, to time.Time) ([]prices.Price, error) {
 		var out []prices.Price
 		costs := []float64{1.0, 0.5, 2.0, 0.8}
 		for i, t0 := 0, from.Truncate(30*time.Minute); t0.Before(to); i, t0 = i+1, t0.Add(30*time.Minute) {
@@ -25,7 +26,7 @@ func carTestService(t *testing.T, st Settings) (*Service, []Slot) {
 		}
 		return out, nil
 	}}, store)
-	doc, err := svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 50, SOCKnown: true, TargetSOC: 80})
+	doc, err := svc.Build(50, true, CarInput{Plugged: true, SOC: 50, SOCKnown: true, TargetSOC: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func TestBuildPlansOneCarChargingSession(t *testing.T) {
 	st := DefaultSettings()
 	st.CarCapacityKWh, st.CarMaxKW = 60, 11
 	svc, _ := carTestService(t, st)
-	doc, err := svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 50, SOCKnown: true, TargetSOC: 80})
+	doc, err := svc.Build(50, true, CarInput{Plugged: true, SOC: 50, SOCKnown: true, TargetSOC: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,12 +96,12 @@ func TestBuildCarChargingNeedsTheSOC(t *testing.T) {
 	if err := store.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(Config{Location: time.UTC, Prices: func(from, to time.Time) ([]prices.Price, error) {
+	svc := NewService(Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: func(from, to time.Time) ([]prices.Price, error) {
 		return []prices.Price{{Start: from, End: to, Spot: 0.5, Total: 1}}, nil
 	}}, store)
 	// Plugged in, but the Mercedes SOC is unknown: the car stays out of the
 	// plan (the energy needed cannot be known).
-	doc, err := svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 0, SOCKnown: false, TargetSOC: 80})
+	doc, err := svc.Build(50, true, CarInput{Plugged: true, SOC: 0, SOCKnown: false, TargetSOC: 80})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,14 +179,14 @@ func TestBuildCarChargingWarnsWhenTheHorizonIsShort(t *testing.T) {
 	if err := store.SaveSettings(st); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(Config{Location: time.UTC, Prices: func(from, to time.Time) ([]prices.Price, error) {
+	svc := NewService(Config{Location: time.UTC, Optimizer: evopttest.New(t), Prices: func(from, to time.Time) ([]prices.Price, error) {
 		var out []prices.Price
 		for t0 := from.Truncate(30 * time.Minute); t0.Before(to); t0 = t0.Add(30 * time.Minute) {
 			out = append(out, prices.Price{Start: t0, End: t0.Add(30 * time.Minute), Spot: 0.5, Total: 1})
 		}
 		return out, nil
 	}}, store)
-	doc, err := svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 0, SOCKnown: true, TargetSOC: 100})
+	doc, err := svc.Build(50, true, CarInput{Plugged: true, SOC: 0, SOCKnown: true, TargetSOC: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +194,7 @@ func TestBuildCarChargingWarnsWhenTheHorizonIsShort(t *testing.T) {
 		t.Fatalf("warning = %q, want the short-horizon note", w)
 	}
 	// A need that fits has no such note.
-	doc, err = svc.Build(50, true, LoadFirst, CarInput{Plugged: true, SOC: 99, SOCKnown: true, TargetSOC: 100})
+	doc, err = svc.Build(50, true, CarInput{Plugged: true, SOC: 99, SOCKnown: true, TargetSOC: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
