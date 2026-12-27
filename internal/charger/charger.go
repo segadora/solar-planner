@@ -1,5 +1,6 @@
-// Package charger is the generic car charger solar-planner controls: a status
-// and two commands, resume and pause. A bridge (such as cmd/zaptec-bridge)
+// Package charger is the generic car charger solar-planner controls: a status,
+// two commands, resume and pause, and for chargers that can do it a speed
+// limit. A bridge (such as cmd/zaptec-bridge or cmd/foxess-bridge)
 // connects to solar-planner over a WebSocket, reports its chargers and carries
 // the commands out: Hub is solar-planner's end, Run the bridge's.
 package charger
@@ -21,6 +22,16 @@ type Charger struct {
 	// Paused is true when a pause is in effect (charging can be resumed),
 	// false when it is not, nil when the charger can't say.
 	Paused *bool `json:"paused,omitempty"`
+	// Speed is set for a charger whose speed can be limited (SetLimit).
+	Speed *Speed `json:"speed,omitempty"`
+}
+
+// Speed is the range a charger's current can be limited to, in amps per phase.
+type Speed struct {
+	MinA int `json:"minA"`
+	MaxA int `json:"maxA"`
+	// LimitA is the limit in effect; 0 when it is not known.
+	LimitA int `json:"limitA,omitempty"`
 }
 
 // Operating modes.
@@ -71,9 +82,18 @@ const (
 // decision.
 var ErrNoOp = errors.New("the command was rejected, the charger is not in the state it needs")
 
+// ErrNoSpeed is a speed limit for a charger that doesn't take one.
+var ErrNoSpeed = errors.New("this charger's speed can't be controlled")
+
 // Source is something that has chargers: a bridge's connection to its charger
 // make, or the Hub's view of every bridge.
 type Source interface {
 	Chargers(ctx context.Context) ([]Charger, error)
 	Command(ctx context.Context, id, action string) error
+}
+
+// SpeedSource is a Source that can limit the chargers that report a Speed.
+type SpeedSource interface {
+	Source
+	SetLimit(ctx context.Context, id string, amps int) error
 }

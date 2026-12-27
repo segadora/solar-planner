@@ -168,16 +168,30 @@ func (h *Hub) Reading() time.Time {
 // Command sends a command to the bridge that has the charger and waits for its
 // answer.
 func (h *Hub) Command(ctx context.Context, id, action string) error {
+	return h.send(ctx, id, message{Type: typeCommand, Charger: id, Action: action})
+}
+
+// SetLimit limits a charger that reports a Speed to amps per phase.
+func (h *Hub) SetLimit(ctx context.Context, id string, amps int) error {
+	return h.send(ctx, id, message{Type: typeCommand, Charger: id, Action: limitAction, Amps: amps})
+}
+
+func (h *Hub) send(ctx context.Context, id string, m message) error {
 	h.mu.Lock()
 	var target *conn
+	speed := false
 	for _, c := range h.bridges {
-		if !c.lost && slices.ContainsFunc(c.chargers, func(ch Charger) bool { return ch.ID == id }) {
-			target = c
+		if i := slices.IndexFunc(c.chargers, func(ch Charger) bool { return ch.ID == id }); !c.lost && i >= 0 {
+			target, speed = c, c.chargers[i].Speed != nil
 		}
 	}
 	if target == nil {
 		h.mu.Unlock()
 		return errNoBridge
+	}
+	if m.Action == limitAction && !speed {
+		h.mu.Unlock()
+		return ErrNoSpeed
 	}
 	h.seq++
 	seq := h.seq
@@ -190,7 +204,8 @@ func (h *Hub) Command(ctx context.Context, id, action string) error {
 		h.mu.Unlock()
 	}()
 
-	if err := target.write(message{Type: typeCommand, ID: seq, Charger: id, Action: action}); err != nil {
+	m.ID = seq
+	if err := target.write(m); err != nil {
 		return fmt.Errorf("sending to the charger bridge: %w", err)
 	}
 	select {
