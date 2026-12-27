@@ -1,5 +1,5 @@
 // Package planner suggests an inverter work mode (Load first / Battery first
-// with grid charging / Grid first) for every 30 minutes of the next 24–48 h,
+// with grid charging / Grid first) for every 30 minutes of the next two to three days,
 // from electricity prices, the Solcast PV forecast and past consumption.
 // It only makes suggestions; nothing is written to the inverter.
 package planner
@@ -405,6 +405,22 @@ func (s *Service) fullyCharged(st Settings, now time.Time, socPct float64, socKn
 	return false, nil
 }
 
+// minHorizon is what a plan covers at least, when the prices reach that far.
+const minHorizon = 48 * time.Hour
+
+// planEnd is where a plan from start ends: the first midnight at least
+// minHorizon on. The optimizer empties the battery towards the end of the plan,
+// so an end in the evening would leave nothing for the rest of its expensive
+// hours.
+func planEnd(start time.Time) time.Time {
+	t := start.Add(minHorizon)
+	y, m, d := t.Date()
+	if midnight := time.Date(y, m, d, 0, 0, 0, 0, t.Location()); midnight.Equal(t) {
+		return t
+	}
+	return time.Date(y, m, d+1, 0, 0, 0, 0, t.Location())
+}
+
 // Plan builds the suggestion from the current battery level and renders it for
 // now. It is the what-if path (`plan -soc 55`): nothing is stored.
 // socPct is the current battery level; when socKnown is false a fallback of
@@ -432,10 +448,9 @@ func (s *Service) Build(socPct float64, socKnown bool, cars ...CarInput) (Doc, e
 	loc := s.cfg.Location
 	now := time.Now().In(loc)
 	start := now.Truncate(30 * time.Minute)
-	// The plan covers up to 48 hours: the published prices, then Carnot's
-	// forecast as far as it reaches. The slot loop stops at the last priced
-	// half hour.
-	end := start.Add(48 * time.Hour)
+	// The published prices, then Carnot's forecast as far as it reaches. The
+	// slot loop stops at the last priced half hour.
+	end := planEnd(start)
 
 	p := &Plan{Settings: st, SOC: socPct, SOCKnown: socKnown}
 	if !socKnown {
@@ -547,7 +562,13 @@ func (s *Service) Build(socPct float64, socKnown bool, cars ...CarInput) (Doc, e
 	// forecast PV surplus at the export price, so sunny hours compete with
 	// cheap night hours. What the battery does in a car slot is
 	// Settings.CarBattery's call: held, or planned like any other slot.
-	p.Warnings = append(p.Warnings, planCars(st, slots, cars, now)...)
+	// Cars get the first minHorizon only: the longer plan is for the
+	// battery, and mustn't put a car off for a cheap hour days away.
+	carSlots := 0
+	for carSlots < len(slots) && !slots[carSlots].End.After(start.Add(minHorizon)) {
+		carSlots++
+	}
+	p.Warnings = append(p.Warnings, planCars(st, slots[:carSlots], cars, now)...)
 	var planned []DocCar
 	carSOC, carPlanned := 0.0, false
 	for _, car := range cars {

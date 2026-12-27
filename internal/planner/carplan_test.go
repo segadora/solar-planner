@@ -30,8 +30,8 @@ func carTestService(t *testing.T, st Settings) (*Service, []Slot) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Slots) != 96 {
-		t.Fatalf("slots = %d, want the 48 h of prices", len(doc.Slots))
+	if first := doc.Slots[0].Start.Truncate(30 * time.Minute); !doc.End.Equal(planEnd(first)) {
+		t.Fatalf("the plan from %s ends %s, want all the prices, to %s", first, doc.End, planEnd(first))
 	}
 	return svc, doc.Slots
 }

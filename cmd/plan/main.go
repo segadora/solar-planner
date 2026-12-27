@@ -1,4 +1,4 @@
-// Command plan prints the suggested work modes for the next 24–48 h, from
+// Command plan prints the suggested work modes for the next two to three days, from
 // the cached prices, PV forecast and load history. It reads the current
 // battery level from the inverter (or -soc).
 //

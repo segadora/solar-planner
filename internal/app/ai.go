@@ -111,7 +111,7 @@ func round1(f float64) float64 {
 }
 
 // SavingsPrompt renders measured savings for the chat prompt. The charge plan
-// only covers the coming 24–48 h, so questions about past dates ("what did
+// only covers the coming two to three days, so questions about past dates ("what did
 // Tuesday save?") need this data to be answerable.
 func SavingsPrompt(r *savings.Report, days int) (string, error) {
 	if r == nil || r.All.Periods == 0 {

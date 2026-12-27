@@ -86,7 +86,7 @@ export default function Plan() {
             </TableBody>
           </Table>
         ) : !error && !data?.PlannerError ? (
-          <Muted>{t('No half-hours in this range. Try "Next 48 h".')}</Muted>
+          <Muted>{t('No half-hours in this range. Try "Next 72 h".')}</Muted>
         ) : null}
       </CardContent>
     </Card>
