@@ -1,6 +1,6 @@
 module solar-planner
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/eclipse/paho.mqtt.golang v1.5.2
@@ -8,7 +8,7 @@ require (
 	github.com/gorilla/websocket v1.5.3
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/robfig/cron/v3 v3.0.1
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (
