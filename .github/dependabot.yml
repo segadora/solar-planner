@@ -1,5 +1,7 @@
 version: 2
 
+# Every update waits three days after its release: broken or malicious ones are
+# mostly caught by then. Security updates don't wait.
 updates:
   # --- Go module ---
   - package-ecosystem: "gomod"
@@ -10,6 +12,8 @@ updates:
       time: "06:00"
       timezone: "Europe/Copenhagen"
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "deps(go)"
     groups:
@@ -25,6 +29,8 @@ updates:
       time: "06:00"
       timezone: "Europe/Copenhagen"
     open-pull-requests-limit: 10
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "deps(web)"
     groups:
@@ -36,6 +42,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "deps(docker)"
 
@@ -44,6 +52,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
     commit-message:
       prefix: "ci(deps)"
     groups:
