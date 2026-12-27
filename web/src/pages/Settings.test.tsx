@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import Settings from './Settings'
 import type { SettingsPageData } from '@/types/api'
 
@@ -89,6 +89,60 @@ describe('Settings: Car tab', () => {
       )
       if (!call) throw new Error('no start yet')
     })
+  })
+
+  // A house with only a charger: no inverter, no plan, no car.
+  const chargerOnly = (chargers: unknown[]) => {
+    const data = page()
+    data.Car!.Chargers = chargers as typeof data.Car.Chargers
+    delete data.PlanRun
+    data.PlanError = 'no plan'
+    const calls: { url: string; body: string }[] = []
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (init?.method === 'POST') calls.push({ url: url.pathname, body: String(init.body) })
+      if (url.pathname === '/api/settings') return json(data)
+      if (url.pathname === '/api/integrations') return json([])
+      return json({})
+    }))
+    return calls
+  }
+
+  it('starts, stops and limits a charger without an inverter, plan or car', async () => {
+    const calls = chargerOnly([
+      { id: 'fox', name: 'Fox ESS', operatingMode: 2, isOnline: true, speed: { minA: 6, maxA: 16, limitA: 16 } },
+      { id: 'zap', name: 'Zaptec', operatingMode: 3, isOnline: true },
+    ])
+    render(<Settings />)
+    ;(await screen.findByText('Car')).click()
+    const speed = await screen.findByRole('combobox', { name: 'Charge speed Fox ESS' }) as HTMLSelectElement
+    expect(speed.value).toBe('16')
+    expect([...speed.options].map((o) => o.value)).toEqual(['6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16'])
+    // Only the charger that can do it has the control.
+    expect(screen.queryByRole('combobox', { name: 'Charge speed Zaptec' })).toBeNull()
+    fireEvent.change(speed, { target: { value: '10' } })
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/car/limit', body: 'charger=fox&amps=10' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Start Fox ESS' }) as HTMLButtonElement).disabled).toBe(false))
+    screen.getByRole('button', { name: 'Start Fox ESS' }).click()
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/car/charge/start', body: 'charger=fox' }))
+    screen.getByRole('button', { name: 'Stop Zaptec' }).click()
+    await waitFor(() => expect(calls).toContainEqual({ url: '/api/car/charge/stop', body: 'charger=zap' }))
+  })
+
+  it('shows an unknown charge speed and a refused one', async () => {
+    chargerOnly([{ id: 'fox', name: 'Fox ESS', operatingMode: 3, isOnline: true, speed: { minA: 6, maxA: 16 } }])
+    const ok = global.fetch
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).includes('/car/limit')
+        ? Promise.resolve(new Response(JSON.stringify({ error: 'the charger said no' }), { status: 400 }))
+        : ok(input, init)))
+    render(<Settings />)
+    ;(await screen.findByText('Car')).click()
+    const speed = await screen.findByRole('combobox', { name: 'Charge speed Fox ESS' }) as HTMLSelectElement
+    expect(speed.value).toBe('')
+    fireEvent.change(speed, { target: { value: '8' } })
+    expect(await screen.findByText('the charger said no')).toBeTruthy()
+    expect(speed.value).toBe('')
   })
 
   it('saves what the battery does while the car charges', async () => {

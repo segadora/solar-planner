@@ -22,7 +22,7 @@ import {
 import { CarsCard } from '@/components/settings/CarsCard'
 import { RecordingCard } from '@/components/settings/RecordingCard'
 import { IntegrationSwitch, IntegrationStatus } from '@/components/IntegrationSwitch'
-import type { Settings as S, SettingsPageData, Credentials, IntegrationState, MQTTStatus, CarView } from '@/types/api'
+import type { Settings as S, SettingsPageData, Charger, Credentials, IntegrationState, MQTTStatus, CarView } from '@/types/api'
 
 function ConfiguredBadge({ on }: { on: boolean }) {
   const { t } = useI18n()
@@ -278,12 +278,73 @@ function CarControls({ cars }: { cars: CarView[] }) {
   )
 }
 
-function ChargersCard({ car, ps, locked }: {
+/** One charger: its state, start and stop (unless its car has them above),
+ * and the charge speed where the charger lets it be set. */
+function ChargerRow({ ch, buttons }: { ch: Charger; buttons: boolean }) {
+  const { t } = useI18n()
+  const { refresh } = useAppState()
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const name = ch.name || ch.id
+  const send = async (path: string, fields: Record<string, string>) => {
+    setErr('')
+    setBusy(true)
+    try {
+      await postForm(path, fields)
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+      refresh()
+      reloadAll()
+    }
+  }
+  const speed = ch.speed
+  const amps = speed ? Array.from({ length: speed.maxA - speed.minA + 1 }, (_, i) => speed.minA + i) : []
+  return (
+    <li className="space-y-1">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span>{name}</span>
+        <Muted>
+          {t(chargerModes[ch.operatingMode] ?? 'unknown')}
+          {ch.isOnline ? '' : ` · ${t('offline')}`}
+        </Muted>
+      </div>
+      {speed || buttons ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {buttons && ch.operatingMode === 3 ? (
+            <Button size="sm" variant="outline" disabled={busy} aria-label={`${t('Stop')} ${name}`}
+              onClick={() => send('/car/charge/stop', { charger: ch.id })}>{t('Stop')}</Button>
+          ) : buttons && (ch.operatingMode === 2 || ch.operatingMode === 5) ? (
+            <Button size="sm" variant="outline" disabled={busy} aria-label={`${t('Start')} ${name}`}
+              onClick={() => send('/car/charge/start', { charger: ch.id })}>{t('Start')}</Button>
+          ) : null}
+          {speed ? (
+            <label className="flex items-center gap-2">
+              {t('Charge speed')}
+              <select value={speed.limitA ?? ''} disabled={busy} aria-label={`${t('Charge speed')} ${name}`}
+                onChange={(e) => send('/car/limit', { charger: ch.id, amps: e.target.value })}
+                className="h-9 rounded-md border bg-transparent px-2 text-sm">
+                {speed.limitA ? null : <option value="" disabled>{t('unknown')}</option>}
+                {amps.map((a) => <option key={a} value={a}>{a} A</option>)}
+              </select>
+            </label>
+          ) : null}
+        </div>
+      ) : null}
+      <ErrorNote>{err}</ErrorNote>
+    </li>
+  )
+}
+
+function ChargersCard({ car: loaded, ps, locked }: {
   car: SettingsPageData['Car']
   ps?: S
   locked: boolean
 }) {
   const { t } = useI18n()
+  const { app } = useAppState()
+  const car = app?.Car ?? loaded // polled: the state follows a start or stop
   return (
     <ServiceCard id="chargers" title={t('Chargers')} configured={!!car?.Configured}>
       {car?.Configured ? (
@@ -292,20 +353,19 @@ function ChargersCard({ car, ps, locked }: {
           {car.Cars?.length ? <CarControls cars={car.Cars} /> : null}
           <ul className="mb-2 space-y-1 text-sm">
             {(car.Chargers ?? []).map((ch) => (
-              <li key={ch.id} className="flex justify-between gap-3">
-                <span>{ch.name || ch.id}</span>
-                <Muted>
-                  {t(chargerModes[ch.operatingMode] ?? 'unknown')}
-                  {ch.isOnline ? '' : ` · ${t('offline')}`}
-                </Muted>
-              </li>
+              <ChargerRow key={ch.id} ch={ch} buttons={!car.Cars?.length} />
             ))}
           </ul>
+          {(car.Chargers ?? []).some((ch) => ch.speed) ? (
+            <Muted className="mb-2 block">
+              {t('The charge speed is per phase. The plan counts on full speed, so a lower one charges the car more slowly than planned.')}
+            </Muted>
+          ) : null}
           {car.LastAt && !isZeroTime(car.LastAt) ? <Muted className="block">{ago(car.LastAt)}</Muted> : null}
         </>
       ) : (
         <Muted className="block">
-          {t('No charger yet. A charger connects through its own bridge: for Zaptec, run zaptec-bridge with your Zaptec login (see the README).')}
+          {t('No charger yet. A charger connects through its own bridge: zaptec-bridge for Zaptec, foxess-bridge for Fox ESS (see the README).')}
         </Muted>
       )}
       {ps ? (

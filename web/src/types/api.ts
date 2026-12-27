@@ -111,6 +111,15 @@ export interface Charger {
   powerW?: number
   /** the charger's FinalStopActive observation: a pause is in effect */
   paused?: boolean
+  /** set for a charger whose speed can be limited, in amps per phase */
+  speed?: ChargerSpeed
+}
+
+export interface ChargerSpeed {
+  minA: number
+  maxA: number
+  /** the limit in effect; missing when it is not known */
+  limitA?: number
 }
 
 /** State of one switchable integration (GET /api/integrations). */

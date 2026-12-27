@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -84,5 +85,24 @@ func carPlanHandler(a *app.App) http.HandlerFunc {
 			out["Slots"] = carPlanSlots(p, time.Now())
 		}
 		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+// carLimitHandler is POST /api/car/limit with charger= and amps= (query or
+// form): the charge speed of a charger that reports a "speed" in /api/app.
+func carLimitHandler(a *app.App) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		amps, err := strconv.Atoi(r.FormValue("amps"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "amps must be a whole number"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		if err := a.CarLimit(ctx, r.FormValue("charger"), amps); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "amps": amps})
 	}
 }

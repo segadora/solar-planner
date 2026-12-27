@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"solar-planner/internal/app"
 	"solar-planner/internal/planner"
 )
 
@@ -77,5 +79,24 @@ func TestCarPlanSlots(t *testing.T) {
 	}
 	if carPlanSlots(nil, now) == nil {
 		t.Error("nil plan gave nil, want []")
+	}
+}
+
+// The charge speed's handler checks the number, and a refusal reaches the
+// page as an error.
+func TestCarLimitAPI(t *testing.T) {
+	h := carLimitHandler(&app.App{ReadOnly: true})
+	for body, want := range map[string]string{
+		"charger=c1&amps=x":  "amps must be a whole number",
+		"charger=c1":         "amps must be a whole number",
+		"charger=c1&amps=10": app.ErrReadOnly.Error(),
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/car/limit", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %s, want %q", body, rec.Code, rec.Body, want)
+		}
 	}
 }
