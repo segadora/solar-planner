@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 
-const HOURS = [12, 24, 48]
+const HOURS = [12, 24, 48, 72]
 
 export function HoursSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const { t } = useI18n()

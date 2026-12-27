@@ -514,7 +514,7 @@ export default function Settings() {
                 <TextField name="carnot_user" label="User (e-mail)" />
                 <NumberField name="carnot_hours" label="Forecast reach" unit="h" step="1" min="1" max="168" />
                 <Muted className="block">
-                  {t("Carnot's forecast fills this many hours after the last published spot price, and a plan covers up to 48 hours in all. Once Energi Data Service publishes a price it replaces the forecast, and a plan that used the forecast for those hours is made again.")}
+                  {t("Carnot's forecast fills this many hours after the last published spot price, and a plan ends at the first midnight after 48 hours. Once Energi Data Service publishes a price it replaces the forecast, and a plan that used the forecast for those hours is made again.")}
                 </Muted>
               </SettingsForm>
             </ServiceCard>

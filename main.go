@@ -857,6 +857,8 @@ func parseSlotsRange(r *http.Request, p *planner.Plan) (slotsRange, []planner.Sl
 		hours = 12
 	case "48h":
 		hours = 48
+	case "72h":
+		hours = 72
 	}
 	rg := slotsRange{
 		Key:   fmt.Sprintf("%dh", hours),

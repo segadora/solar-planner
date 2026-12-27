@@ -95,7 +95,7 @@ func (s *Service) SetCarnotKey(key, user string) {
 
 // DefaultForecastHours is how far Carnot's forecast reaches past the last
 // published spot price unless the Carnot card says otherwise: enough to fill
-// the 48 hours a plan can cover, whatever is published.
+// a plan (planner.planEnd: to the midnight after 48 hours), whatever is published.
 const DefaultForecastHours = 48
 
 // MaxForecastHours is the longest reach that can be set: Carnot predicts 7

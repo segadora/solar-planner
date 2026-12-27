@@ -12,7 +12,7 @@ A sidebar links the pages (on narrow screens it becomes a bar at the top):
 | Page | Shows |
 | --- | --- |
 | **Overview** (`/`) | The charge plan, chart, manual override and AI review |
-| **Plan** (`/plan`) | The half-hour table, filterable to the next 12/24/48 h |
+| **Plan** (`/plan`) | The half-hour table, filterable to the next 12/24/48/72 h |
 | **Prices** (`/prices`) | Electricity prices: spot, tariffs and the Carnot forecast |
 | **Solar forecast** (`/solar`) | Solcast forecast against measured production |
 | **Inverter** (`/inverter`) | The recorder's stored history of the battery, MPPT, PV, grid and load values, one graph per card ("No data" when nothing was recorded for it) |
@@ -187,7 +187,7 @@ half-hours that have both.
 
 ## Charge planner
 
-The planner suggests a work mode for every 30 minutes of the next 24–48 h. The plan is built once a day,
+The planner suggests a work mode for every 30 minutes until the first midnight after 48 hours. The plan is built once a day,
 at 14:00 when tomorrow's spot prices are in, so it only needs the Carnot forecast for the hours
 after them. The drift check rebuilds it in between when the battery turns out to be more than *Replan when
 the battery is more than (%)* away from where the plan expected it (10 points by default). With an
@@ -241,8 +241,8 @@ The settings are edited under **Settings** and stored in `planner_settings`. The
 discharges, so 80 % ≈ 8 kW), the maximum charge power (`MaxChargeRate`, default 80 %) and maximum stop charge
 (`MaxStopCharge`, default 90 %), minimum
 battery level, round-trip efficiency and sell fee. Grid first
-can be switched on or off. The plan covers up to 48 hours with a published or forecast price; tomorrow's prices arrive around 13:00.
-The **Plan** page shows the half-hour table, filterable to the next 12, 24 or 48 hours; the default is 24.
+can be switched on or off. The plan ends at the first midnight at least 48 hours on, or at the last published or forecast price; an end in the evening would empty the battery before the expensive hours are over. Cars are charged within the first 48 hours. Tomorrow's prices arrive around 13:00.
+The **Plan** page shows the half-hour table, filterable to the next 12, 24, 48 or 72 hours; the default is 24.
 Its subtitle reflects the control state: the plan automatic control applies, an active override, or
 automatic control being off.
 The charge-planner chart on Overview runs from midnight today to the end of the plan (and
@@ -356,7 +356,7 @@ Energi Data Service publishes prices, the forecast hours they cover are deleted 
 later Carnot fetch does not bring them back), and if the stored plan priced any of those half hours from the
 forecast, the `fetch-prices` run makes the plan again on the published prices. They're split into 15-minute intervals and
 get the same Cerius tariff, afgifter, markup and moms. On the price chart they're drawn faded after a dashed
-"forecast →" line, and the day stats are marked *(forecast)*. The charge planner covers up to 48 h with it, and ends at the last published price without it. It
+"forecast →" line, and the day stats are marked *(forecast)*. The charge planner reaches the midnight after 48 h with it, and ends at the last published price without it. It
 shows a warning, and buy prices from the forecast are marked "≈".
 
 ## Integrations: disable and automatic backoff
@@ -759,7 +759,7 @@ are serialised by a PostgreSQL advisory lock.
 | `fetch-carnot` | every 30 min | Carnot spot price forecast (7 days, hourly) |
 | `fetch-solcast` | every 3 h (01, 04, 07, 10, 13, 16, 19, 22) | Solcast PV forecast (respects `SOLCAST_DAILY_LIMIT`, even with `-force`) |
 | `aggregator` | every 15 min | Measured PV, consumption, grid and battery level (30 min means) from the local recorder. Where the recording has no battery level it stores the measured one. `-since 2024-01-01` rebuilds the four 30-minute tables from that day after a history import |
-| `plan` | daily 14:00 | Builds the plan for the next 24–48 h from the current battery level, stores it and prints it. `-soc 55` (what-if, not stored), `-dry-run` (the stored plan and what control would write), `-json` |
+| `plan` | daily 14:00 | Builds the plan to the first midnight after 48 h from the current battery level, stores it and prints it. `-soc 55` (what-if, not stored), `-dry-run` (the stored plan and what control would write), `-json` |
 | `plan-check` | every 15 min (at minutes 7/22/37/52) | Compares the measured battery level with the level the stored plan expected now; a difference above *Replan when the battery is more than (%)* builds a new plan (AI plan: replanned by the AI, otherwise by the optimiser). It also makes up for a failed `plan` run |
 | `apply-plan` | every minute | Writes the stored plan's mode for the current half hour to the work-mode slot (a manual override or an AI plan takes priority) |
 
