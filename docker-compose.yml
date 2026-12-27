@@ -156,6 +156,34 @@ services:
       - web
     restart: unless-stopped
 
+  # Optional, for a Fox ESS charger with OCPP: `docker compose --profile foxess
+  # up -d`, with FOXESS_CHARGER_IDS and FOXESS_OCPP_PASSWORD in .env. The
+  # charger connects to this port with plain ws://. Over the internet it needs
+  # a proxy that ends TLS in front (README, Fox ESS bridge): then set
+  # FOXESS_BIND=127.0.0.1. Run one only.
+  foxess-bridge:
+    profiles: [foxess]
+    image: solar-planner-foxess-bridge
+    build:
+      context: .
+      target: foxess-bridge
+    ports:
+      - "${FOXESS_BIND:-0.0.0.0}:${FOXESS_PORT:-8887}:8887"
+    environment:
+      FOXESS_CHARGER_IDS: ${FOXESS_CHARGER_IDS:-}
+      FOXESS_OCPP_PASSWORD: ${FOXESS_OCPP_PASSWORD:-}
+      FOXESS_ALLOW_UNAUTHENTICATED: ${FOXESS_ALLOW_UNAUTHENTICATED:-false}
+      FOXESS_PATH_PREFIX: ${FOXESS_PATH_PREFIX:-}
+      FOXESS_ID_TAG: ${FOXESS_ID_TAG:-solar-planner}
+      FOXESS_RFID_CARDS: ${FOXESS_RFID_CARDS:-}
+      FOXESS_MIN_A: ${FOXESS_MIN_A:-6}
+      FOXESS_MAX_A: ${FOXESS_MAX_A:-16}
+      CONTROL_ENABLED: ${CONTROL_ENABLED:-true}
+      SOLAR_PLANNER_URL: http://web:8080
+    depends_on:
+      - web
+    restart: unless-stopped
+
   # Optional, for a Mercedes: `docker compose --profile mercedes up -d`.
   # Add the car under Settings → Car, put its number in .env as CAR_ID and
   # sign in once: `docker compose --profile mercedes exec mercedes-bridge
