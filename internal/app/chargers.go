@@ -4,7 +4,11 @@ package app
 // cmd/zaptec-bridge) connects and reports them (internal/charger).
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"solar-planner/internal/charger"
@@ -64,4 +68,53 @@ func (a *App) chargerReading() time.Time {
 
 func (a *App) carConfigured() bool {
 	return a.Chargers != nil && a.Chargers.Configured()
+}
+
+// CarLimit limits a charger's current, in amps per phase, for the running
+// charge and the coming ones. Only for a charger that reports a speed. The
+// plan doesn't know the limit: it counts on the car's full power.
+func (a *App) CarLimit(ctx context.Context, id string, amps int) error {
+	if a.ReadOnly {
+		return ErrReadOnly
+	}
+	if !a.carConfigured() {
+		return errNoCharger
+	}
+	carMu.Lock()
+	i := slices.IndexFunc(a.Car.Chargers, func(ch charger.Charger) bool { return ch.ID == id })
+	var ch charger.Charger
+	if i >= 0 {
+		ch = a.Car.Chargers[i]
+	}
+	carMu.Unlock()
+	if i < 0 {
+		return errors.New("the charger is not reporting")
+	}
+	src, ok := a.Chargers.(charger.SpeedSource)
+	if !ok || ch.Speed == nil {
+		return charger.ErrNoSpeed
+	}
+	if amps < ch.Speed.MinA || amps > ch.Speed.MaxA {
+		return fmt.Errorf("the charge speed must be %d to %d A", ch.Speed.MinA, ch.Speed.MaxA)
+	}
+	ctx, cancel := context.WithTimeout(ctx, carPollTimeout)
+	defer cancel()
+	err := src.SetLimit(ctx, id, amps)
+	a.LogEvent("car", "charger", "limit", fmt.Sprintf("%s: charge speed %d A", chargerName(ch), amps), err)
+	if err != nil {
+		return err
+	}
+	// Shown at once; the bridge's next report says the same.
+	carMu.Lock()
+	defer carMu.Unlock()
+	cs := slices.Clone(a.Car.Chargers)
+	for i := range cs {
+		if cs[i].ID == id && cs[i].Speed != nil {
+			speed := *cs[i].Speed
+			speed.LimitA = amps
+			cs[i].Speed = &speed
+		}
+	}
+	a.Car.Chargers = cs
+	return nil
 }

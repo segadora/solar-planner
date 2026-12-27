@@ -54,8 +54,8 @@ type carState struct {
 	IdlePolls  int
 	// idleReading is the charger reading IdlePolls counted last.
 	idleReading time.Time
-	Chargers    []charger.Charger
-	LastAt      time.Time // last successful poll
+	Chargers    []charger.Charger // replaced, never changed in place
+	LastAt      time.Time         // last successful poll
 	Err         string
 	ErrSince    time.Time
 
@@ -1146,6 +1146,12 @@ func (a *App) carResume(now time.Time) {
 	if a.guardTripped() {
 		mark(true) // releaseGuard applies the car-adjusted mode later
 		return
+	}
+	if a.inverterWired {
+		if _, none := a.inverter().(noInverter); none {
+			mark(true) // a charger without an inverter: no battery to hold
+			return
+		}
 	}
 	set := a.settings()
 	var msg string

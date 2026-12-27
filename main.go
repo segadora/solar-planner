@@ -122,7 +122,7 @@ func main() {
 	// it (RECORDER_ADDR, the recorder's stream endpoint).
 	hub := live.New(env("RECORDER_ADDR", "127.0.0.1:8081"))
 	r.Handle("/live", hub)
-	// The charger bridges (cmd/zaptec-bridge) connect here.
+	// The charger bridges (cmd/zaptec-bridge, cmd/foxess-bridge) connect here.
 	r.Handle(charger.Path, a.ChargerHub)
 	// The scheduled jobs are their own processes (the job commands with
 	// -scheduled or -loop), not part of this process. It only runs a job on
@@ -302,6 +302,7 @@ func main() {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
+	api.Post("/car/limit", carLimitHandler(a))
 	// The Overview car card's charging mode: "now" authorizes charging
 	// instantly (kept by the car loop, whatever the plan says), "later"
 	// leaves charging to the plan's cheapest hours.
