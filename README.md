@@ -104,8 +104,8 @@ inverter's load reading doesn't include it.
 - **Do nothing**: the battery follows its plan, override or AI plan, and can charge at the same time
   as the car. House, car and battery together stay 10 A below the fuse
   (`(fuse − 10 A) × voltage × phases`, the fields on the Overcurrent guard card, whether or not the
-  guard is on; an enabled guard's own limit applies too). The car's speed can't be controlled, so it
-  counts at its full power: the battery charges as fast as what is left allows, in 10 % steps, or
+  guard is on; an enabled guard's own limit applies too). The car counts at its full power, also when
+  its charge speed is set lower: the battery charges as fast as what is left allows, in 10 % steps, or
   waits. The guard itself only measures what the inverter sees, so it doesn't see the car.
 
 The app runs the charger's sessions itself (it authorizes a plugged-in car in the planned or
@@ -505,11 +505,18 @@ Never run two bridges for one account: they log each other out.
 ## Chargers
 
 solar-planner doesn't talk to any charger maker either: a bridge connects the
-chargers to it and carries out its two commands, resume and pause. The bridge
-opens a WebSocket to `/api/chargers/bridge`, so it needs no port of its own;
+chargers to it and carries out its commands: resume, pause and, for a charger
+that can do it, a limit on the charge speed. The bridge
+opens a WebSocket to `/api/chargers/bridge`, so it needs no port of its own for that;
 the messages are described in `internal/charger/protocol.go`. Settings → Car →
-Chargers shows what it reports. Without a bridge there is no charger control,
+Chargers shows what it reports, with start, stop and the charge speed. They work without an
+inverter, a plan or a car set up. Without a bridge there is no charger control,
 and if it goes quiet for 10 minutes the car is treated as not charging.
+
+The charge speed is set by hand, in amps per phase, also with
+`POST /api/car/limit?charger=ID&amps=10`. It stays until it is changed. The
+plan doesn't know it and counts on the car's full power, so a car on a lower
+speed gets less than planned.
 
 ### Zaptec bridge
 
@@ -529,6 +536,101 @@ with that login before upgrading; it retries until the new version accepts it.
 The charging session history has been removed for now, and so is the Zaptec
 on/off switch: to turn the charger off, stop the bridge (a switch you had off
 does not carry over).
+
+### Fox ESS bridge
+
+`cmd/foxess-bridge` is its own image (`docker build --target foxess-bridge .`)
+for Fox ESS wall chargers with OCPP: the L11P (three phases, 11 kW), the L07P
+and the A series. The charger connects to the bridge, over OCPP 1.6J, not the
+other way round. The OCPP part (`internal/ocpp`) knows nothing about Fox ESS.
+It was built from the documentation and other projects' reports and tested
+with a simulated charger, **not yet with a real one**.
+
+**Check first that your charger has OCPP.** Two products are called L11P. The
+"L MAX" has OCPP ([manual](https://www.fox-ess.com/Public/Uploads/uploadfile/files/20261009/ENLMAXManualV1.7.pdf));
+the plain "L series" [datasheet of January 2026](https://www.fox-ess.com/Public/Uploads/uploadfile/files/20260214/ENLEVChargerDatasheetV1.320260121.pdf)
+no longer lists it. If the FoxSwitch app has no *OCPP* entry in the charger's
+menu, this bridge can't help.
+
+**Passwords and TLS.** The bridge only starts with a list of charge point ids
+and a password (HTTP Basic auth, OCPP's security profiles 1 and 2). Fox ESS
+documents neither TLS nor a password for this charger. What is known:
+
+- `wss://` with a host name and a path: used in other backends' guides for Fox
+  ESS chargers ([1](http://splashrenewable.co.uk/guides/fox-ess),
+  [2](https://intercom.help/eevee-mobility/en/articles/17737712-connection-guide-fox-ess)),
+  not confirmed for the L11P. The TLS versions and accepted certificates are not documented.
+- A password: the app has a *Security profile* field, but every guide found
+  uses profile 0 (none) or 3 (a client certificate), and none shows a password
+  field. **Expect that it may not work.**
+
+| The charger can | Over the internet |
+| --- | --- |
+| `wss://` and a password | The bridge behind a TLS proxy, as below. |
+| `wss://`, no password | A VPN between the sites is best. Otherwise `FOXESS_ALLOW_UNAUTHENTICATED=true` with `FOXESS_CHARGER_IDS` and a long random `FOXESS_PATH_PREFIX`. The path is then the only secret: TLS hides it on the way, but it is readable in the charger's app and in the proxy's access log (turn that off), and whoever has it can pose as the charger. They could show false states, and keep the real charger out once they got in while it was offline; they can't control it. |
+| only `ws://` | Only through a VPN (for example WireGuard on the router at the charger). Without TLS anyone on the way can read the password and the path, and start or stop the charge. Never forward the port. |
+
+On a LAN where every device is trusted, `FOXESS_ALLOW_UNAUTHENTICATED=true`
+lets the bridge start without a password, or without the ids. **The port itself speaks
+plain `ws://` and belongs on the LAN or behind the proxy, never directly on the internet.**
+
+**Set it up:**
+
+1. Put the settings in `.env`: `FOXESS_CHARGER_IDS` (the charger's serial
+   number, in the same case, unless the app lets you enter another id),
+   `FOXESS_OCPP_PASSWORD` (`openssl rand -hex 16`), and start it with
+   `docker compose --profile foxess up -d --build`.
+2. Over the internet, put a proxy in front that ends TLS and passes WebSockets
+   on, and set `FOXESS_BIND=127.0.0.1`. With Caddy, `FOXESS_PATH_PREFIX=/ocpp` and this are enough:
+   ```
+   ocpp.example.com {
+       reverse_proxy 127.0.0.1:8887
+   }
+   ```
+   With nginx, also pass `Upgrade` and `Connection`, and `Authorization` if you
+   use its own authentication; `proxy_read_timeout` must be above 30 s (the
+   bridge pings every 25 s). Don't let the proxy strip the path, or leave the prefix empty.
+3. In the FoxSwitch app, open the charger and its menu (⋮):
+   - *OCPP*: the URL without the id, `wss://ocpp.example.com/ocpp` (on a LAN
+     `ws://192.168.1.10:8887`), protocol 1.6 and not "auto" or 2.0.1 (its 2.0.1 has
+     [faults Fox ESS has confirmed](https://github.com/lbbrhzn/ocpp/issues/2050)),
+     security profile 2 with `wss://` and a password, 1 with `ws://` and a password, 0 without one.
+   - The operating mode: OCPP. In the default mode the charger doesn't connect.
+   - The charging mode: controlled. In "plug and charge" it starts by itself.
+     No charging schedule.
+   - Restart the charger.
+4. The bridge logs "connected", or why it refused the connection.
+
+| Env var | Default | |
+| --- | --- | --- |
+| `SOLAR_PLANNER_URL` | | Required (set by Compose) |
+| `FOXESS_CHARGER_IDS` | | The charge point ids that may connect, comma-separated. Required |
+| `FOXESS_OCPP_PASSWORD` | | 16 to 40 characters. Required |
+| `FOXESS_ALLOW_UNAUTHENTICATED` | `false` | `true` starts without the ids or the password; what is set is still checked |
+| `FOXESS_PATH_PREFIX` | | The path before the id, e.g. `/ocpp` |
+| `FOXESS_ID_TAG` | `solar-planner` | The card number a start is made with. If the charger rejects every start, try the number of a card registered on it |
+| `FOXESS_RFID_CARDS` | any | The RFID cards that may start a charge, comma-separated. **Empty accepts any card** |
+| `FOXESS_MIN_A`, `FOXESS_MAX_A` | `6`, `16` | The range of the charge speed (`32` for the L07P) |
+| `FOXESS_LISTEN_ADDR` | `:8887` | Listen address. With Compose use `FOXESS_BIND` and `FOXESS_PORT` |
+| `CONTROL_ENABLED` | `true` | `false` only reads the charger |
+
+**How it behaves:**
+
+- Start and stop begin and end an OCPP transaction. They, and a speed limit,
+  count as done only when the charger accepted them *and* then reported it:
+  there are Fox ESS chargers that [accept a limit and ignore it](https://github.com/evcc-io/evcc/discussions/28130),
+  which shows as an error here.
+- A charge stopped with the button or a card at the charger isn't started again
+  by the plan. Start it in the app, or plug in again.
+- The plan leaves the charger alone while it is not connected. After the
+  connection was lost, some Fox ESS chargers take
+  [up to 20 minutes](https://github.com/lbbrhzn/ocpp/blob/main/docs/supported-devices.md) to come back.
+- A second connection with an id that is already connected is refused as long as
+  the first one answers a ping (within 5 s), and replaces it otherwise. So
+  nobody can take over a connected charger, and a charger that lost its network gets back in.
+- Failed attempts are answered late, and cut off when there are many. They never
+  lock out the right password. `X-Forwarded-*` headers are ignored.
+- The log and solar-planner never show the whole id, the path or the password.
 
 ## Data recording (local recorder)
 
@@ -705,7 +807,7 @@ TEST_DATABASE_URL='postgres://solar:solar@localhost:5432/solar?sslmode=disable' 
 with `-race`, the web typecheck and the web component tests, `npm --prefix web test`, Vitest + Testing
 Library in jsdom), lints (golangci-lint, any finding fails), then builds the images. On master they are
 pushed to the GitHub Container Registry: `ghcr.io/<owner>/solar-planner:<commit>` and `:latest`, and the
-same for `ghcr.io/<owner>/solar-planner/mercedes-bridge` and `.../zaptec-bridge`; pull requests build
+same for `ghcr.io/<owner>/solar-planner/mercedes-bridge`, `.../zaptec-bridge` and `.../foxess-bridge`; pull requests build
 them without pushing. [`codeql.yml`](.github/workflows/codeql.yml) runs CodeQL on Go, TypeScript and
 the workflows; [`dependency-scan.yml`](.github/workflows/dependency-scan.yml) runs govulncheck and
 `npm audit` daily; Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens the update
