@@ -28,6 +28,10 @@ type Options struct {
 	PollConnected time.Duration
 	FollowUp      []time.Duration
 	Retry         time.Duration
+
+	// Changed, for a source that is told about changes instead of polling
+	// for them, makes the bridge read it at once.
+	Changed <-chan struct{}
 }
 
 // sourceTimeout bounds one read or command at the charger make.
@@ -194,6 +198,8 @@ func session(ctx context.Context, o Options) error {
 					break idle
 				case <-next:
 					break idle
+				case <-o.Changed:
+					break idle
 				case <-again:
 					if c.write(status) != nil {
 						return
@@ -227,6 +233,13 @@ func run(ctx context.Context, src Source, m message) message {
 	switch m.Action {
 	case Resume, Pause:
 		err = src.Command(ctx, m.Charger, m.Action)
+	case limitAction:
+		s, ok := src.(SpeedSource)
+		if !ok {
+			err = ErrNoSpeed
+			break
+		}
+		err = s.SetLimit(ctx, m.Charger, m.Amps)
 	default:
 		err = fmt.Errorf("unknown action %q", m.Action)
 	}
