@@ -27,7 +27,7 @@ const block = (start: string, end: string, mode: number, label: string, rate = 0
 })
 
 // The list the planner card must show: the whole plan over three days, past
-// both ends of the chart's two-day window, so a list cut to that window would
+// both ends of the chart's window, so a list cut to that window would
 // lose rows. The night charge is split where its rate changes, as the
 // server's TableBlocks does.
 const tableBlocks = [
@@ -46,10 +46,10 @@ const chartBlocks = [
   ...tableBlocks.slice(3),
 ]
 
-type ChartDay = 'both'
+type ChartDay = 'plan'
 
 const ranges: Record<ChartDay, Range> = {
-  both: { Key: 'both', Label: 'Today + tomorrow', From: '2026-11-20T23:00:00Z', To: '2026-11-22T23:00:00Z' },
+  plan: { Key: 'plan', Label: 'Whole plan', From: '2026-11-20T23:00:00Z', To: '2026-11-22T23:00:00Z' },
 }
 
 function chart(r: Range): PlanData {
@@ -106,7 +106,7 @@ const plan: Plan = {
   OverrideActive: false,
 }
 
-// What /api/overview returns: the chart covers today and tomorrow (48 h) and
+// What /api/overview returns: the chart's window and
 // TableBlocks is always the whole plan.
 function overview(day: ChartDay): OverviewData {
   return {
@@ -134,8 +134,8 @@ beforeEach(() => {
       if (url.pathname === '/api/overview') {
         const day = url.searchParams.get('chart') ?? 'today'
         overviewRequests.push(day)
-        if (day !== 'both') throw new Error(`no fixture for chart=${day}`)
-        return json(overview('both'))
+        if (day !== 'plan') throw new Error(`no fixture for chart=${day}`)
+        return json(overview('plan'))
       }
       if (url.pathname === '/api/planner/review/status') return json({ status: 'none' })
       return json({})
@@ -163,15 +163,15 @@ describe('Overview Charge planner list', () => {
   it('fixture spans more than one chart day', () => {
     // Guards the test itself: if every block fell inside the chart's window,
     // a list filtered to it would still pass.
-    expect(tableBlocks.some((b) => !inRange(b, ranges.both))).toBe(true)
+    expect(tableBlocks.some((b) => !inRange(b, ranges.plan))).toBe(true)
   })
 
-  it('shows the whole plan in the two-day chart', async () => {
+  it('shows the whole plan in any chart window', async () => {
     const want = tableBlocks.map((b) => dayTime(b.Start))
     render(<Overview />)
 
-    await waitFor(() => expect(screen.getByTestId('plan-chart').dataset.start).toBe(String(Date.parse(ranges.both.From))))
-    expect(overviewRequests).toContain('both')
+    await waitFor(() => expect(screen.getByTestId('plan-chart').dataset.start).toBe(String(Date.parse(ranges.plan.From))))
+    expect(overviewRequests).toContain('plan')
     expect(plannerRows()).toEqual(want)
   })
 })

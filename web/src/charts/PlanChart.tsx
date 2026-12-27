@@ -17,13 +17,28 @@ import { PlanTooltip, formatDay, formatTime, modeColor, priceColor, tr } from '.
 
 const HOUR = 60 * 60 * 1000
 
+// How much of the time before "now" the chart opens with.
+const LOOKBACK = 3 * HOUR
+
+// planTicks labels the visible span every 6 hours, or every 12 when it is
+// longer than a day and a half: the labels have to fit on a phone.
 function planTicks(start: number, end: number): number[] {
+  const step = end - start > 36 * HOUR ? 12 : 6
   const d = new Date(start)
   d.setMinutes(0, 0, 0)
-  while (d.getTime() < start || d.getHours() % 3 !== 0) d.setHours(d.getHours() + 1)
+  while (d.getTime() < start || d.getHours() % step !== 0) d.setHours(d.getHours() + 1)
   const ticks: number[] = []
-  for (; d.getTime() <= end; d.setHours(d.getHours() + 6)) ticks.push(d.getTime())
+  for (; d.getTime() <= end; d.setHours(d.getHours() + step)) ticks.push(d.getTime())
   return ticks
+}
+
+// midnights are the day changes inside (start, end).
+function midnights(start: number, end: number): number[] {
+  const d = new Date(start)
+  d.setHours(24, 0, 0, 0)
+  const out: number[] = []
+  for (; d.getTime() < end; d.setDate(d.getDate() + 1)) out.push(d.getTime())
+  return out
 }
 
 // priceTicks puts a few round ticks on the price axis, only up to the
@@ -46,7 +61,6 @@ export default function PlanChart({ data }: { data: PlanData }) {
     ...points.map((p) => p.buy || 0),
   )
   const minPrice = Math.min(0, ...points.map((p) => p.buy || 0))
-  const ticks = planTicks(data.start, data.end)
 
   // Price bars use the lower part of the chart so the battery line stays readable.
   const priceTop = maxPrice * 1.8
@@ -70,19 +84,17 @@ export default function PlanChart({ data }: { data: PlanData }) {
     return () => ro.disconnect()
   }, [])
 
-  // The viewport is the slice of the chart's days that is shown. It starts
-  // at ±12 h around "now" (clamped to the data) and the user pans it by
-  // dragging; double-click re-centers. It resets when the chart's window
-  // changes (after midnight), but is kept across the page's periodic
-  // refetches, which bring a fresh copy of the same two days.
+  // The viewport is the slice of the chart that is shown. It opens on the
+  // whole plan: from shortly before "now" to the end. The user pans it by
+  // dragging, to see earlier today; double-click goes back. It resets when
+  // the chart's window changes (after midnight, or with a plan that ends at
+  // another time), but is kept across the page's periodic refetches, which
+  // bring a fresh copy of the same window.
   const [view, setView] = useState<[number, number] | null>(null)
-  const windowStart = useRef(data.start)
-  useEffect(() => {
-    windowStart.current = data.start
-    setView(null)
-  }, [data.start])
-  const lo = view?.[0] ?? Math.max(data.start, data.now - 12 * HOUR)
-  const hi = view?.[1] ?? Math.min(data.end, data.now + 12 * HOUR)
+  useEffect(() => setView(null), [data.start, data.end])
+  const lo = view?.[0] ?? Math.max(data.start, data.now - LOOKBACK)
+  const hi = view?.[1] ?? data.end
+  const ticks = planTicks(lo, hi)
 
   // Dragging: the horizontal pointer movement becomes a time shift through
   // the plot's pixels per millisecond, and the viewport is moved by it,
@@ -110,18 +122,13 @@ export default function PlanChart({ data }: { data: PlanData }) {
     drag.current = null
   }
 
-  // Bars fill the visible span, so panning between the two days keeps them
+  // Bars fill the visible span, so panning keeps them
   // as wide as their price intervals are on screen.
   const barSize = useMemo(() => {
     const intervals = Math.max(1, (hi - lo) / (15 * 60 * 1000))
     const plot = Math.max(0, (boxW || 720) - socAxisW - priceAxisW)
     return Math.max(1.5, Math.min(12, (plot / intervals) * 0.85))
   }, [boxW, lo, hi])
-
-  // The midnight that splits the two days, for a separator line between them.
-  const dayBreak = new Date(data.start)
-  dayBreak.setHours(24, 0, 0, 0)
-  const dayBreakMs = dayBreak.getTime()
 
   return (
     <div className="chart-stack">
@@ -231,10 +238,10 @@ export default function PlanChart({ data }: { data: PlanData }) {
               connectNulls
             />
           )}
-          {/* The separator between the two days, and "now" inside it. */}
-          {dayBreakMs > data.start && dayBreakMs < data.end ? (
-            <ReferenceLine yAxisId="soc" x={dayBreakMs} stroke="#bbb" strokeDasharray="4 4" />
-          ) : null}
+          {/* A separator between the days, and "now". */}
+          {midnights(data.start, data.end).map((t) => (
+            <ReferenceLine key={t} className="day-break" yAxisId="soc" x={t} stroke="#bbb" strokeDasharray="4 4" />
+          ))}
           {data.now >= data.start && data.now < data.end ? (
             <ReferenceLine yAxisId="soc" x={data.now} stroke="#c0392b" strokeDasharray="3 3" />
           ) : null}
@@ -270,6 +277,12 @@ export default function PlanChart({ data }: { data: PlanData }) {
         )}
         <span className="sw price" />
         {tr('buy price')}
+        {data.forecastFrom ? (
+          <>
+            <span className="sw price-forecast" />
+            {tr('forecast price')}
+          </>
+        ) : null}
         <span className="sw now" />
         {tr('now')}
       </div>

@@ -206,7 +206,10 @@ func PlanWindow(p *planner.Plan, from, to time.Time, hist HistoricalData) PlanDa
 	// add actual SOC
 	var planPoints []PlanPoint
 	for i, pt := range d.Points {
-		if pt.T < d.End && pt.End > d.Start {
+		// The point that closes the line has no length: it belongs to a window
+		// that ends with the plan.
+		closing := pt.T == pt.End && pt.T == d.End
+		if (pt.T < d.End || closing) && pt.End > d.Start {
 			var next *PlanPoint
 			if i+1 < len(d.Points) {
 				next = &d.Points[i+1]
@@ -339,14 +342,14 @@ func Plan(p *planner.Plan) PlanData {
 	}
 	// The start-of-slot values above leave the last slot's end level out.
 	// Close the planned line at the plan horizon so the final SOC (e.g. the
-	// target of a last-minute charge) is represented.
+	// target of a last-minute charge) is represented. It has no length, so no
+	// energy or cost either.
 	if n := len(p.Slots); n > 0 {
 		last := p.Slots[n-1]
 		soc1 := last.SOC1
 		d.Points = append(d.Points, PlanPoint{
 			T: last.End.UnixMilli(), End: last.End.UnixMilli(), Mode: last.Mode.String(),
 			ModeClass: last.ModeClass, SOC: &soc1, Buy: last.Buy, Sell: last.Sell, PV: last.PV, Load: last.Load,
-			Import: last.Step.Import, Export: last.Step.Export, Cost: last.Step.Cost,
 			Forecast: last.Forecast, Source: last.Source,
 		})
 	}

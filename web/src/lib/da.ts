@@ -629,6 +629,7 @@ export const da: Record<string, string> = {
   "forecast": "prognose",
   "forecast fetched": "prognose hentet",
   "forecast now": "prognose nu",
+  "forecast price": "prognosepris",
   "forecast remaining": "prognose resten af dagen",
   "forecast today": "prognose i dag",
   "forecast until %s": "prognose til %s",

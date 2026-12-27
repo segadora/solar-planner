@@ -804,7 +804,8 @@ type slotsRange struct {
 	From, To   time.Time
 }
 
-// parseChartRange returns Today or Tomorrow's time window for the chart.
+// parseChartRange returns the chart's time window: today, tomorrow, both, or
+// today up to the end of the plan.
 func parseChartRange(r *http.Request, p *planner.Plan, loc *time.Location) slotsRange {
 	now := time.Now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
@@ -825,6 +826,17 @@ func parseChartRange(r *http.Request, p *planner.Plan, loc *time.Location) slots
 			Label: "Today + tomorrow",
 			From:  today,
 			To:    dayAfter,
+		}
+	case "plan": // today to the plan's end, and at least all of tomorrow
+		to := dayAfter
+		if p.End.After(to) {
+			to = p.End
+		}
+		return slotsRange{
+			Key:   "plan",
+			Label: "Whole plan",
+			From:  today,
+			To:    to,
 		}
 	default: // "today" or empty
 		return slotsRange{

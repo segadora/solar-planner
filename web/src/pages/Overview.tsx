@@ -12,9 +12,9 @@ import { ChartLine } from 'lucide-react'
 import type { OverviewData } from '@/types/api'
 
 export default function Overview() {
-  // The chart always covers today and tomorrow; the ±12 h viewport around
-  // "now" is draggable inside it (see PlanChart).
-  const { data, error, loading } = usePage<OverviewData>('/overview?chart=both')
+  // The chart covers today up to the end of the plan. It opens on the plan;
+  // earlier today is a drag away (see PlanChart).
+  const { data, error, loading } = usePage<OverviewData>('/overview?chart=plan')
   const { t, lang } = useI18n()
 
   if (loading && !data) return <OverviewSkeleton />
@@ -22,8 +22,8 @@ export default function Overview() {
   const pc = data?.PlanChart
   const hasPoints = (pc?.points?.length ?? 0) > 0
   const hasPlanned = pc?.points?.some((p) => p.soc != null) ?? false
-  // The days the chart spans, e.g. "fre. 21. nov. – lør. 22. nov.", so the
-  // two-day window is visible at a glance.
+  // The days the chart spans, e.g. "fre. 21. nov. – søn. 23. nov.", so its
+  // window is visible at a glance.
   const loc = lang === 'da' ? 'da-DK' : 'en-GB'
   const from = data?.ChartRange ? Date.parse(data.ChartRange.From) : (pc?.start ?? NaN)
   const to = data?.ChartRange ? Date.parse(data.ChartRange.To) : (pc?.end ?? NaN)
@@ -61,8 +61,8 @@ export default function Overview() {
       </Card>
 
       {data ? (
-        // The list always shows the whole plan; the chart only pans over
-        // today and tomorrow (TestOverviewPlannerListIsNotLimitedByChartDay).
+        // The list always shows the whole plan, whatever window the chart
+        // has (TestOverviewPlannerListIsNotLimitedByChartDay).
         <PlannerCard plan={data.Plan} blocks={data.TableBlocks ?? []} error={data.PlannerError} />
       ) : null}
     </div>
