@@ -58,9 +58,10 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test ./...
-      # The recorder has goroutines (writer, source, flush loop): race-check
-      # it. The whole suite is not run with -race, it is slow.
-      - run: go test -race ./internal/recorder
+      # The recorder has goroutines (writer, source, flush loop), and so have
+      # the charger connections: race-check them. The whole suite is not run
+      # with -race, it is slow.
+      - run: go test -race ./internal/recorder ./internal/charger ./internal/ocpp
         env:
           CGO_ENABLED: "1"
 
@@ -93,7 +94,7 @@ jobs:
           version: v2.16.0
           args: --timeout 10m
 
-  # The app image and the two bridge images, all from the Dockerfile. VERSION
+  # The app image and the bridge images, all from the Dockerfile. VERSION
   # is the version shown in the app; a release replaces it (see release).
   build:
     needs: [test, test-web, lint]
@@ -111,6 +112,8 @@ jobs:
             suffix: /mercedes-bridge
           - target: zaptec-bridge
             suffix: /zaptec-bridge
+          - target: foxess-bridge
+            suffix: /foxess-bridge
     env:
       PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     steps:
@@ -201,7 +204,7 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ env.VERSION }}
       - name: Bridge images
         run: |
-          for bridge in mercedes-bridge zaptec-bridge; do
+          for bridge in mercedes-bridge zaptec-bridge foxess-bridge; do
             docker buildx imagetools create \
               --tag "$IMAGE/$bridge:$VERSION" "$IMAGE/$bridge:$GITHUB_SHA"
           done
