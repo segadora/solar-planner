@@ -289,7 +289,7 @@ func TestPlanWindowKeepsSlotWithSingleHourlyPrice(t *testing.T) {
 	}
 	hourly := prices.Price{Start: start, End: start.Add(time.Hour), Total: 2.2, Spot: 1.15}
 	d := PlanWindow(p, start, start.Add(30*time.Minute), HistoricalData{Prices: []prices.Price{hourly}})
-	if len(d.Points) != 1 {
+	if len(d.Points) != 2 { // the slot and the point that closes the line
 		t.Fatalf("want the slot unchanged, got %d rows: %+v", len(d.Points), d.Points)
 	}
 	if got := d.Points[0]; got.T != start.UnixMilli() || got.End != start.Add(30*time.Minute).UnixMilli() ||
@@ -314,10 +314,10 @@ func TestPlanWindowSplitsNegativePricesWithoutScalingCost(t *testing.T) {
 		{Start: start.Add(15 * time.Minute), End: start.Add(30 * time.Minute), Total: -2.99, Spot: -3.1},
 	}}
 	d := PlanWindow(p, start, start.Add(30*time.Minute), hist)
-	if len(d.Points) != 2 {
-		t.Fatalf("want two rows, got %d", len(d.Points))
+	if len(d.Points) != 3 { // the last one closes the line
+		t.Fatalf("want two rows and the closing point, got %d", len(d.Points))
 	}
-	for i, row := range d.Points {
+	for i, row := range d.Points[:2] {
 		if row.Cost != 0.01 {
 			t.Errorf("row %d: mixed-sign prices keep the even cost split (0.01), got %v", i, row.Cost)
 		}

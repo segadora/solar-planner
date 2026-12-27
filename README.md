@@ -245,7 +245,9 @@ can be switched on or off. The plan covers up to 48 hours with a published or fo
 The **Plan** page shows the half-hour table, filterable to the next 12, 24 or 48 hours; the default is 24.
 Its subtitle reflects the control state: the plan automatic control applies, an active override, or
 automatic control being off.
-The charge-planner chart on Overview has its own chart range selector with the same options and default; the SOC line, mode bands and price strip all stop at the selected range.
+The charge-planner chart on Overview runs from midnight today to the end of the plan (and
+at least all of tomorrow). It opens on the plan, from three hours before now; drag it to see earlier today and
+double-click to go back.
 
 Every plan run, control write, override, guard trip/release and AI review is recorded in the
 `activity` table and shown on **Log**, together with the expected next blocks and the next plan

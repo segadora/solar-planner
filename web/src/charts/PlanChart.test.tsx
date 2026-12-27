@@ -46,3 +46,48 @@ describe('PlanChart battery line', () => {
     for (const l of lines) expect(pieces(l.getAttribute('d'))).toBe(1)
   })
 })
+
+// A 48 hour plan made in the evening: from midnight today to the evening of the
+// day after tomorrow, with forecast prices on the last day.
+function threeDays(): PlanData {
+  const start = new Date(2026, 10, 25).getTime()
+  const now = new Date(2026, 10, 25, 20).getTime()
+  const end = new Date(2026, 10, 27, 20).getTime()
+  const forecastFrom = new Date(2026, 10, 27).getTime()
+  const points: PlanPoint[] = []
+  for (let t = start; t < end; t += Q) {
+    const p = { t, end: t + Q, mode: 'Load first', modeClass: 'loadfirst', buy: 1, sell: 0.5, forecast: t >= forecastFrom } as PlanPoint
+    if (t >= now) p.soc = 90 - (80 * (t - now)) / (end - now)
+    points.push(p)
+  }
+  return { start, end, now, forecastFrom, points, blocks: [], maxPrice: 1 } as unknown as PlanData
+}
+
+const tickLabels = (c: HTMLElement) =>
+  Array.from(c.querySelectorAll('.recharts-xAxis-tick-labels .recharts-cartesian-axis-tick-value')).map((e) => e.textContent)
+
+describe('PlanChart over a plan of three days', () => {
+  it('shows the battery line up to the end of the plan without dragging', () => {
+    const { container } = render(<PlanChart data={threeDays()} />)
+    const d = container.querySelector('.recharts-line-curve')?.getAttribute('d') ?? ''
+    const xs = Array.from(d.matchAll(/(-?[\d.]+),-?[\d.]+/g)).map((m) => Number(m[1]))
+    // The plot is 800 px less the axes (40 + 48).
+    expect(Math.max(...xs)).toBeGreaterThan(740)
+    expect(Math.max(...xs)).toBeLessThanOrEqual(752)
+  })
+
+  it('separates every day', () => {
+    const { container } = render(<PlanChart data={threeDays()} />)
+    expect(container.querySelectorAll('.day-break line').length).toBe(2)
+  })
+
+  it('puts the time labels 12 hours apart, so they fit on a phone', () => {
+    const { container } = render(<PlanChart data={threeDays()} />)
+    expect(tickLabels(container)).toHaveLength(4) // midnight and noon, twice
+  })
+
+  it('explains the faded forecast prices', () => {
+    const { getByText } = render(<PlanChart data={threeDays()} />)
+    expect(getByText(/forecast price|prognosepris/)).toBeTruthy()
+  })
+})

@@ -68,6 +68,11 @@
   background: #d0543c;
   height: 3px;
 }
+.chart-legend .sw.price-forecast {
+  background: #d0543c;
+  height: 3px;
+  opacity: 0.5;
+}
 .chart-legend .sw.now {
   background: #c0392b;
   height: 2px;

@@ -217,3 +217,56 @@ func TestOverviewPlannerListIsNotLimitedByChartDay(t *testing.T) {
 		}
 	}
 }
+
+// chart=plan is today up to the end of the plan, so the Overview's chart shows
+// the plan's last level too: a 48 hour plan ends the day after tomorrow.
+func TestOverviewPlanChartReachesThePlansEnd(t *testing.T) {
+	a := openTestApp(t)
+	if a.Planner == nil {
+		t.Fatal("test app has no planner")
+	}
+	doc := storeTestPlan(t, a)
+	rec := httptest.NewRecorder()
+	overviewHandler(a, func() *app.JobHealth { return nil }).
+		ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/overview?chart=plan", nil))
+	var got struct {
+		ChartRange struct{ From, To time.Time }
+		PlanChart  struct {
+			End    int64
+			Points []struct {
+				T   int64
+				SOC *float64
+			}
+		}
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	y, m, d := time.Now().In(a.Location).Date()
+	if day := time.Date(y, m, d, 0, 0, 0, 0, a.Location); !got.ChartRange.From.Equal(day) {
+		t.Errorf("the chart starts %v, want today %v", got.ChartRange.From, day)
+	}
+	if !got.ChartRange.To.Equal(doc.End) || got.PlanChart.End != doc.End.UnixMilli() {
+		t.Errorf("the chart ends %v, want the plan's end %v", got.ChartRange.To, doc.End)
+	}
+	last := int64(0)
+	for _, p := range got.PlanChart.Points {
+		if p.SOC != nil {
+			last = max(last, p.T)
+		}
+	}
+	if last != doc.End.UnixMilli() {
+		t.Errorf("the battery line ends %v, want the plan's end %v", time.UnixMilli(last), doc.End)
+	}
+}
+
+// A plan that ends early (no prices yet) keeps the chart at today and tomorrow.
+func TestPlanChartRangeCoversTomorrow(t *testing.T) {
+	loc := time.UTC
+	now := time.Now().In(loc)
+	rg := parseChartRange(httptest.NewRequest(http.MethodGet, "/api/overview?chart=plan", nil),
+		&planner.Plan{Start: now, End: now.Add(time.Hour)}, loc)
+	if want := time.Date(now.Year(), now.Month(), now.Day()+2, 0, 0, 0, 0, loc); !rg.To.Equal(want) {
+		t.Errorf("the chart ends %v, want %v", rg.To, want)
+	}
+}
