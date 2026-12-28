@@ -129,6 +129,36 @@ describe('Settings: Car tab', () => {
     await waitFor(() => expect(calls).toContainEqual({ url: '/api/car/charge/stop', body: 'charger=zap' }))
   })
 
+  it('chooses charging with surplus and says what it is doing', async () => {
+    const data = page()
+    data.Car!.Chargers = [
+      { id: 'fox', name: 'Fox ESS', operatingMode: 2, isOnline: true, speed: { minA: 6, maxA: 16, limitA: 16 } },
+    ] as typeof data.Car.Chargers
+    data.Car!.TargetSOC = 0
+    data.Car!.Mode = 'later'
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (init?.method === 'POST') {
+        calls.push(url.pathname)
+        data.Car!.Mode = 'surplus'
+        data.Car!.Surplus = { State: 'waiting', AvgW: 2800, NeedW: 4140, Amps: 0 }
+      }
+      if (url.pathname === '/api/settings') return json(data)
+      if (url.pathname === '/api/integrations') return json([])
+      return json({})
+    }))
+    render(<Settings />)
+    ;(await screen.findByText('Car')).click()
+    const mode = await screen.findByRole('combobox', { name: 'Charging mode' }) as HTMLSelectElement
+    expect([...mode.options].map((o) => o.text)).toEqual(['By hand', 'Charge with surplus'])
+    fireEvent.change(mode, { target: { value: 'surplus' } })
+    await waitFor(() => expect(calls).toEqual(['/api/car/mode/surplus']))
+    await waitFor(() => expect(screen.getByRole('status').textContent)
+      .toBe('Waiting for sun · surplus over 5 min: 2.8 kW, needs 4.1 kW'))
+    expect((screen.getByRole('combobox', { name: 'Charge speed Fox ESS' }) as HTMLSelectElement).disabled).toBe(true)
+  })
+
   it('shows an unknown charge speed and a refused one', async () => {
     chargerOnly([{ id: 'fox', name: 'Fox ESS', operatingMode: 3, isOnline: true, speed: { minA: 6, maxA: 16 } }])
     const ok = global.fetch

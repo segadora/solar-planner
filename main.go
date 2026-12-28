@@ -305,7 +305,8 @@ func main() {
 	api.Post("/car/limit", carLimitHandler(a))
 	// The Overview car card's charging mode: "now" authorizes charging
 	// instantly (kept by the car loop, whatever the plan says), "later"
-	// leaves charging to the plan's cheapest hours.
+	// leaves charging to the plan's cheapest hours, "surplus" charges only
+	// from solar power that would be exported.
 	api.Post("/car/mode/{mode}", func(w http.ResponseWriter, r *http.Request) {
 		mode := chi.URLParam(r, "mode")
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)

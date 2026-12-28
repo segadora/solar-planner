@@ -108,6 +108,8 @@ type carState struct {
 	// anything (HTTP 528), per charger, command and charger state.
 	cmdWait map[string]time.Time
 
+	surplus surplusState // charging mode "surplus" (surplus.go)
+
 	loop bool // the poll loop runs in this process (web server)
 }
 
@@ -294,7 +296,10 @@ type CarStatus struct {
 	// Mode is the Overview card's charging mode: "now" authorizes charging
 	// the moment the car is plugged in, whatever the plan says; "later"
 	// leaves charging to the plan's cheapest hours.
+	// "surplus" charges only from solar power that would be exported.
 	Mode string
+	// Surplus is what the surplus mode is doing; nil in the other modes.
+	Surplus *SurplusStatus `json:",omitempty"`
 }
 
 func (a *App) creds() appconfig.Credentials {
@@ -337,7 +342,15 @@ func (a *App) CarStatus() CarStatus {
 		Started: s.session != "", Manual: s.manual, Stopped: s.stopped, PlanKW: s.planKW, TargetSOC: carStatusTarget(set, maxSOC),
 		ReadyBy:  set.CarReadyBy,
 		Mode:     carStatusMode(set.CarMode),
+		Surplus:  surplusStatus(set, s.surplus.status),
 		Mercedes: carStatus}
+}
+
+func surplusStatus(set planner.Settings, st *SurplusStatus) *SurplusStatus {
+	if set.CarMode != planner.CarModeSurplus {
+		return nil
+	}
+	return st
 }
 
 // carStatusTarget is the level planned charging charges to for the UI: the
@@ -353,8 +366,8 @@ func carStatusTarget(set planner.Settings, maxSOC float64) float64 {
 // carStatusMode normalizes the saved charging mode for the UI: anything
 // but "now" (the saved default included) is "later".
 func carStatusMode(m string) string {
-	if m == "now" {
-		return "now"
+	if m == "now" || m == planner.CarModeSurplus {
+		return m
 	}
 	return "later"
 }
@@ -416,6 +429,7 @@ func (a *App) RunCar(ctx context.Context) {
 	}
 	carMu.Lock()
 	a.Car.loop = true
+	a.Car.surplus = surplusState{adopt: true}
 	carMu.Unlock()
 	defer func() {
 		carMu.Lock()
@@ -523,7 +537,12 @@ func (a *App) carCheck(ctx context.Context, now time.Time) {
 	case len(connected) == 0 && wasConnected:
 		a.LogEvent("car", "car", "connect", "car disconnected", nil)
 	}
-	if assigned := a.assignedCars(); len(assigned) > 0 && a.carControl(set) {
+	if set.CarMode != planner.CarModeSurplus {
+		a.surplusLeft(ctx, cs, set, now)
+	}
+	if set.CarMode == planner.CarModeSurplus {
+		a.surplusControl(ctx, cs, set, now)
+	} else if assigned := a.assignedCars(); len(assigned) > 0 && a.carControl(set) {
 		kw, _ := a.carPlanView(now)
 		carMu.Lock()
 		a.Car.planKW = kw
@@ -976,6 +995,11 @@ func (a *App) CarCharge(ctx context.Context, action string, chargerID ...string)
 	if assigned := a.assignedCars(); len(assigned) > 0 {
 		return a.carChargeSeveral(ctx, action, id, assigned)
 	}
+	surplus := a.settings().CarMode == planner.CarModeSurplus
+	if surplus { // not while a check is deciding
+		carCheckMu.Lock()
+		defer carCheckMu.Unlock()
+	}
 	carMu.Lock()
 	cs := append([]charger.Charger(nil), a.Car.Chargers...)
 	carMu.Unlock()
@@ -1016,10 +1040,12 @@ func (a *App) CarCharge(ctx context.Context, action string, chargerID ...string)
 	carMu.Lock()
 	switch action {
 	case "start":
-		a.Car.session, a.Car.manual, a.Car.stopped = target.ID, true, false
+		a.Car.session, a.Car.manual, a.Car.stopped, a.Car.sessionAt = target.ID, true, false, time.Now()
 	case "stop":
 		a.Car.session, a.Car.manual = "", false
-		a.Car.stopped = a.Car.planKW > 0 // hold the plan off for the rest of its window
+		// Hold the plan off for the rest of its window, and the surplus until
+		// the car is unplugged.
+		a.Car.stopped = a.Car.planKW > 0 || surplus
 	}
 	carMu.Unlock()
 	if action == "start" {
@@ -1030,8 +1056,8 @@ func (a *App) CarCharge(ctx context.Context, action string, chargerID ...string)
 	return nil
 }
 
-// CarSetMode switches the Overview car card's charging mode; mode is "now"
-// or "later". The choice is saved with the planner settings, so it survives
+// CarSetMode switches the Overview car card's charging mode; mode is "now",
+// "later" or "surplus" (surplus.go). The choice is saved with the planner settings, so it survives
 // a restart. "now" authorizes charging right away, and the car loop keeps
 // authorizing it the moment the car is plugged in, whatever the plan says.
 // "later" pauses a charge running now so the plan charges the car in its
@@ -1041,7 +1067,7 @@ func (a *App) CarSetMode(ctx context.Context, mode string) error {
 	if a.ReadOnly {
 		return ErrReadOnly
 	}
-	if mode != "now" && mode != "later" {
+	if mode != "now" && mode != "later" && mode != planner.CarModeSurplus {
 		return fmt.Errorf("unknown charging mode %q", mode)
 	}
 	if !a.carConfigured() {
@@ -1054,13 +1080,12 @@ func (a *App) CarSetMode(ctx context.Context, mode string) error {
 	if err := a.CheckAILock(now); err != nil {
 		return err
 	}
-	st, err := a.Planner.Store().Settings()
-	if err != nil {
+	if err := a.saveCarMode(mode); err != nil {
 		return err
 	}
-	st.CarMode = mode
-	if err := a.Planner.Store().SaveSettings(st); err != nil {
-		return err
+	if mode == planner.CarModeSurplus {
+		a.LogEvent("car", "car", "mode", "charging mode surplus: the car charges only from solar power that would be exported", nil)
+		return nil // the car loop takes it from here
 	}
 	if assigned := a.assignedCars(); len(assigned) > 0 {
 		a.LogEvent("car", "car", "mode", "charging mode "+mode, nil)
@@ -1112,6 +1137,33 @@ func (a *App) CarSetMode(ctx context.Context, mode string) error {
 			a.carResume(now)
 		}
 		break
+	}
+	return nil
+}
+
+// saveCarMode saves the charging mode, not in the middle of a check.
+func (a *App) saveCarMode(mode string) error {
+	carCheckMu.Lock()
+	defer carCheckMu.Unlock()
+	st, err := a.Planner.Store().Settings()
+	if err != nil {
+		return err
+	}
+	if mode == planner.CarModeSurplus {
+		if err := a.startSurplus(&st); err != nil {
+			return err
+		}
+	}
+	st.CarMode = mode
+	if err := a.Planner.Store().SaveSettings(st); err != nil {
+		return err
+	}
+	carMu.Lock()
+	defer carMu.Unlock()
+	a.Car.surplus = surplusState{meter: a.Car.surplus.meter}
+	if mode == planner.CarModeSurplus {
+		// A charge running now stops until there is surplus.
+		a.Car.session, a.Car.manual, a.Car.stopped, a.Car.held = "", false, false, nil
 	}
 	return nil
 }

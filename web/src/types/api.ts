@@ -149,6 +149,16 @@ export interface CarView {
   TargetSOC: number
 }
 
+export interface SurplusStatus {
+  State: 'unplugged' | 'waiting' | 'charging' | 'manual' | 'stopped' | 'finished' | 'no_readings' | 'speed_failed'
+  /** the surplus averaged over five minutes, W */
+  AvgW: number
+  /** what starting takes, W */
+  NeedW: number
+  /** the charge speed while charging, A per phase */
+  Amps: number
+}
+
 export interface CarStatus {
   /** the cars with their own charger; null with a single car */
   Cars?: CarView[] | null
@@ -174,8 +184,10 @@ export interface CarStatus {
   TargetSOC?: number
   /** the time of day ("HH:MM") planned car charging is done by; empty: no deadline */
   ReadyBy?: string
-  /** the Overview card's charging mode: "now" authorizes charging as soon as the car is plugged in, whatever the plan says; "later" leaves it to the plan's cheapest hours */
+  /** the Overview card's charging mode: "now" authorizes charging as soon as the car is plugged in, whatever the plan says; "later" leaves it to the plan's cheapest hours; "surplus" charges only from solar power that would be exported */
   Mode?: string
+  /** what the surplus mode is doing; absent in the other modes, and until its first check */
+  Surplus?: SurplusStatus | null
 }
 
 export interface Car {

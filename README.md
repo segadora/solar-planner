@@ -518,6 +518,26 @@ The charge speed is set by hand, in amps per phase, also with
 plan doesn't know it and counts on the car's full power, so a car on a lower
 speed gets less than planned.
 
+**Charge with surplus** (the charging mode on the same card, or
+`POST /api/car/mode/surplus`) charges only from solar power the house would
+otherwise export. It needs the inverter's readings and a charger whose speed
+can be set, but no plan, prices or car.
+
+- The surplus is the export minus what the house battery discharges. The
+  charger must sit on the grid side of the inverter's meter: behind it, the
+  car's own draw would hide the surplus.
+- A charge starts when the average of 5 minutes carries the charger's lowest
+  speed (6 A on three phases: 4.1 kW) and stops when it no longer does, or
+  after 5 minutes without readings. A charge and a pause last at least
+  5 minutes. A short cloud is bridged at the lowest speed, from the grid.
+- The speed follows the last minute's surplus, at most once a minute.
+- The house battery isn't held, and the plan leaves the car out.
+- The start button charges until it is stopped, at the speed set by hand; the
+  stop button holds until the car is unplugged or the mode is chosen again.
+  Leaving the mode returns the speed set by hand.
+- A charger that doesn't follow the speed three times in a row is stopped and
+  tried again after 30 minutes.
+
 ### Zaptec bridge
 
 `cmd/zaptec-bridge` is its own image (`docker build --target zaptec-bridge .`).
