@@ -502,6 +502,27 @@ instead of `login`.)
 
 Never run two bridges for one account: they log each other out.
 
+### Skoda bridge
+
+`cmd/skoda-bridge` is its own image (`docker build --target skoda-bridge .`),
+one per car, using the official
+[MyŠkoda Public API](https://public.api.connect.skoda-auto.cz/docs) (free, for
+personal use). It reads the battery level and the charge limit and never writes
+to the car.
+
+1. In the MyŠkoda app (8.16 or newer, with Škoda Connect active), make an API key
+   for the car: <https://go.skoda.eu/api-keys>. The app shows it once.
+2. Add the car under Settings → Car.
+3. Set `SKODA_API_KEY`, `SKODA_VIN`, `SOLAR_PLANNER_URL` and `CAR_ID` (with
+   Compose, in `.env`, where the number is `SKODA_CAR_ID`), and start it with
+   `docker compose --profile skoda up -d`.
+
+It asks every 10 minutes (`POLL_INTERVAL`, 3m to 25m). Skoda allows 20 requests an
+hour for each car, shared with every other tool that reads it.
+
+Keys expire, and only you can renew them, in the app. The bridge's log warns daily
+from 14 days before; after that the car shows as not heard from.
+
 ## Chargers
 
 solar-planner doesn't talk to any charger maker either: a bridge connects the
@@ -831,7 +852,7 @@ TEST_DATABASE_URL='postgres://solar:solar@localhost:5432/solar?sslmode=disable' 
 with `-race`, the web typecheck and the web component tests, `npm --prefix web test`, Vitest + Testing
 Library in jsdom), lints (golangci-lint, any finding fails), then builds the images. On master they are
 pushed to the GitHub Container Registry: `ghcr.io/<owner>/solar-planner:<commit>` and `:latest`, and the
-same for `ghcr.io/<owner>/solar-planner/mercedes-bridge`, `.../zaptec-bridge` and `.../foxess-bridge`; pull requests build
+same for `ghcr.io/<owner>/solar-planner/mercedes-bridge`, `.../zaptec-bridge`, `.../foxess-bridge` and `.../skoda-bridge`; pull requests build
 them without pushing. [`codeql.yml`](.github/workflows/codeql.yml) runs CodeQL on Go, TypeScript and
 the workflows; [`dependency-scan.yml`](.github/workflows/dependency-scan.yml) runs govulncheck and
 `npm audit` daily; Dependabot ([`.github/dependabot.yml`](.github/dependabot.yml)) opens the update

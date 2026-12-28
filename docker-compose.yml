@@ -207,6 +207,23 @@ services:
       - web
     restart: unless-stopped
 
+  # Optional, for a Skoda: `docker compose --profile skoda up -d`, with
+  # SKODA_API_KEY (from the MyŠkoda app), SKODA_VIN and the car's number under
+  # Settings → Car as SKODA_CAR_ID in .env.
+  skoda-bridge:
+    profiles: [skoda]
+    build:
+      context: .
+      target: skoda-bridge
+    environment:
+      SKODA_API_KEY: ${SKODA_API_KEY:-}
+      SKODA_VIN: ${SKODA_VIN:-}
+      SOLAR_PLANNER_URL: http://web:8080
+      CAR_ID: ${SKODA_CAR_ID:-1}
+    depends_on:
+      - web
+    restart: unless-stopped
+
 volumes:
   pgdata:
   mercedes:

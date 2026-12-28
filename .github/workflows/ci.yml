@@ -114,6 +114,8 @@ jobs:
             suffix: /zaptec-bridge
           - target: foxess-bridge
             suffix: /foxess-bridge
+          - target: skoda-bridge
+            suffix: /skoda-bridge
     env:
       PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     steps:
@@ -204,7 +206,7 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ env.VERSION }}
       - name: Bridge images
         run: |
-          for bridge in mercedes-bridge zaptec-bridge foxess-bridge; do
+          for bridge in mercedes-bridge zaptec-bridge foxess-bridge skoda-bridge; do
             docker buildx imagetools create \
               --tag "$IMAGE/$bridge:$VERSION" "$IMAGE/$bridge:$GITHUB_SHA"
           done
