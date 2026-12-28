@@ -152,7 +152,7 @@ export interface CarView {
 }
 
 export interface SurplusStatus {
-  State: 'unplugged' | 'waiting' | 'charging' | 'manual' | 'stopped' | 'finished' | 'no_readings' | 'speed_failed' | 'no_charger'
+  State: 'unplugged' | 'waiting' | 'charging' | 'manual' | 'stopped' | 'finished' | 'no_readings' | 'speed_failed' | 'no_charger' | 'no_speed' | 'read_only'
   /** the charger it is about; empty without one */
   ChargerID: string
   /** the surplus averaged over five minutes, W */
