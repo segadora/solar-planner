@@ -108,6 +108,8 @@ type carState struct {
 	// anything (HTTP 528), per charger, command and charger state.
 	cmdWait map[string]time.Time
 
+	lastSet *planner.Settings // the settings as last read by the car loop
+
 	surplus surplusState // charging mode "surplus" (surplus.go)
 
 	loop bool // the poll loop runs in this process (web server)
@@ -521,10 +523,12 @@ func (a *App) carCheck(ctx context.Context, now time.Time) {
 	// car in the planned (or manually started) slots, and pauses a charge
 	// the car started on its own when the plan will charge it later. The
 	// app's session ends when its charger is unplugged.
-	set, setErr := a.settingsErr()
-	// With unknown settings nothing is decided: the mode isn't known. The
-	// surplus mode keeps its own account of the session (surplus.go).
-	planned := setErr == nil && set.CarMode != planner.CarModeSurplus
+	// Without the settings the plan's charging is left as it is, but the
+	// surplus mode goes on with the last ones read: a charge must not run on.
+	// That mode keeps its own account of the session (surplus.go).
+	set, setErr := a.carSettings()
+	surplus := set.CarMode == planner.CarModeSurplus
+	planned := setErr == nil && !surplus
 	carMu.Lock()
 	wasConnected := a.Car.connected
 	a.Car.connected = len(connected) > 0
@@ -546,8 +550,11 @@ func (a *App) carCheck(ctx context.Context, now time.Time) {
 	}
 	if setErr != nil {
 		log.Printf("car: settings: %v", setErr)
-	} else if !planned {
+	}
+	if surplus {
 		a.surplusControl(ctx, cs, set, now)
+	} else if setErr != nil {
+		// decided again when they can be read
 	} else if assigned := a.assignedCars(); len(assigned) > 0 && a.carControl(set) {
 		kw, _ := a.carPlanView(now)
 		carMu.Lock()
@@ -1005,16 +1012,14 @@ func (a *App) CarCharge(ctx context.Context, action string, chargerID ...string)
 	if len(chargerID) > 0 {
 		id = chargerID[0]
 	}
-	set, err := a.settingsErr()
-	if err != nil {
-		return err
-	}
+	// The buttons work without the settings too: with the last ones read.
+	set, _ := a.carSettings()
 	if set.CarMode == planner.CarModeSurplus {
 		return a.carChargeSurplus(ctx, action, id)
 	}
-	carMu.Lock()
-	a.Car.surplus.leaving = "" // the button's word replaces it
-	carMu.Unlock()
+	if set.CarSurplusLeaving != "" { // the button's word replaces it
+		a.surplusGone()
+	}
 	if assigned := a.assignedCars(); len(assigned) > 0 {
 		return a.carChargeSeveral(ctx, action, id, assigned)
 	}
@@ -1157,14 +1162,33 @@ func (a *App) CarSetMode(ctx context.Context, mode string) error {
 	return nil
 }
 
+// carSettings are the settings, or the last ones the car loop read with the
+// error.
+func (a *App) carSettings() (planner.Settings, error) {
+	set, err := a.settingsErr()
+	carMu.Lock()
+	defer carMu.Unlock()
+	if err == nil {
+		a.Car.lastSet = &set
+	} else if a.Car.lastSet != nil {
+		return *a.Car.lastSet, err
+	}
+	return set, err
+}
+
 // saveCarMode saves the charging mode, not in the middle of a check.
 func (a *App) saveCarMode(mode string) error {
 	carCheckMu.Lock()
 	defer carCheckMu.Unlock()
-	was := ""
+	was, session := "", a.surplusSession()
 	if err := a.Planner.Store().UpdateSettings(func(st *planner.Settings) error {
 		was = st.CarMode
 		st.CarMode = mode
+		if mode != "later" {
+			st.CarSurplusLeaving = ""
+		} else if was == planner.CarModeSurplus {
+			st.CarSurplusLeaving = session
+		}
 		if mode == planner.CarModeSurplus {
 			return a.startSurplus(st)
 		}
@@ -1181,9 +1205,6 @@ func (a *App) saveCarMode(mode string) error {
 		a.Car.session, a.Car.manual, a.Car.stopped, a.Car.held = "", false, false, nil
 	case was == planner.CarModeSurplus:
 		a.Car.held = nil
-		if mode == "later" {
-			surplus.leaving, surplus.leavingAt = a.Car.session, now
-		}
 	}
 	a.Car.surplus = surplus
 	carMu.Unlock()

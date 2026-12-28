@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"math"
 	"slices"
@@ -42,6 +43,8 @@ const (
 	surplusNoReadings  = "no_readings"
 	surplusSpeedFailed = "speed_failed" // the charger doesn't follow the charge speed
 	surplusNoCharger   = "no_charger"   // the charger doesn't report
+	surplusNoSpeed     = "no_speed"     // the charger's speed can't be set
+	surplusReadOnly    = "read_only"    // another instance is in control
 )
 
 // SurplusStatus is the surplus mode for the pages; nil in the other modes.
@@ -55,20 +58,19 @@ type SurplusStatus struct {
 
 type surplusState struct {
 	meter   surplusMeter
-	readAt  time.Time // the last attempt to read the inverter
-	since   time.Time // when the charge or the pause began
-	speedAt time.Time // the last speed change
-	pauseAt time.Time // the last pause that failed
-	lostAt  time.Time // since when the charger of the charge doesn't report
+	readAt  time.Time            // the last attempt to read the inverter
+	since   map[string]time.Time // when each charger's charge or pause began
+	began   time.Time            // since for the others: when this process took over
+	speedAt time.Time            // the last speed change
+	pauseAt map[string]time.Time // each charger's last pause that failed
+	lostAt  time.Time            // since when the charger of the charge doesn't report
 	fails   int
 	blocked time.Time // no charge before this: the speed isn't followed
 	adopt   bool      // a charge seen at the first check is one from before a restart
 	status  *SurplusStatus
 	// handFails counts the failed returns to the speed set by hand.
 	handFails map[string]int
-	// leaving is the charge to pause now that the mode is over.
-	leaving   string
-	leavingAt time.Time
+	leavingAt time.Time // since when the last charge is to be paused, the mode being over
 }
 
 type surplusReading struct {
@@ -168,19 +170,28 @@ func (a *App) surplusRead(now time.Time) {
 // holds carCheckMu.
 func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set planner.Settings, now time.Time) {
 	if a.ReadOnly {
+		carMu.Lock()
+		a.Car.surplus.status = &SurplusStatus{State: surplusReadOnly}
+		carMu.Unlock()
 		return
 	}
 	a.surplusRead(now)
-	if _, ahead := a.carPlanView(now); ahead {
+	if len(a.storedPlanCars(now)) > 0 {
 		// Not here: a plan takes long, and the buttons wait for this check.
-		go a.replanFor("surplus", "the car charges with surplus solar power, not from the plan", now)
+		go a.surplusReplan(now)
 	}
-	// Once cars have chargers of their own, the others are left alone.
-	if assigned := a.assignedCars(); len(assigned) > 0 {
-		cs = slices.DeleteFunc(slices.Clone(cs), func(ch charger.Charger) bool {
-			return !slices.ContainsFunc(assigned, func(c Car) bool { return c.ChargerID == ch.ID })
-		})
+	// Once cars have chargers of their own, the others are left alone, but for
+	// a charge the app started there.
+	assigned := a.assignedCars()
+	takesPart := func(id string) bool {
+		return len(assigned) == 0 || slices.ContainsFunc(assigned, func(c Car) bool { return c.ChargerID == id })
 	}
+	carMu.Lock()
+	running, stops := a.Car.session, maps.Clone(a.Car.held)
+	carMu.Unlock()
+	cs = slices.DeleteFunc(slices.Clone(cs), func(ch charger.Charger) bool {
+		return !takesPart(ch.ID) && ch.ID != running && !stops[ch.ID]
+	})
 	a.rememberSpeeds(cs, set)
 	byID := chargersByID(cs)
 
@@ -206,13 +217,20 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 	adopt := a.Car.surplus.adopt
 	a.Car.surplus.adopt = false
 	if adopt {
-		a.Car.surplus.since = now
+		a.Car.surplus.began = now
 	}
 	session, manual, charged, startedAt := a.Car.session, a.Car.manual, a.Car.sessionCharged, a.Car.sessionAt
 	held := maps.Clone(a.Car.held)
 	s := a.Car.surplus
 	s.meter.readings = slices.Clone(s.meter.readings)
+	s.since = maps.Clone(s.since)
 	carMu.Unlock()
+	since := func(id string) time.Time {
+		if t, ok := s.since[id]; ok {
+			return t
+		}
+		return s.began
+	}
 
 	per := ampW(set)
 	avg, covered := s.meter.avg(now.Add(-surplusWindow), now)
@@ -225,21 +243,26 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 		a.saveChargerState(now)
 	}()
 
-	// A charge the app didn't start waits for surplus like any other.
-	for _, c := range cs {
-		if !c.Charging() || c.ID == session || c.Speed == nil {
-			continue
-		}
-		if adopt && session == "" && !held[c.ID] {
-			// It ran before this process took over: the rules decide.
-			session, manual, startedAt = c.ID, false, now
-			a.setCarSession(c.ID, false, now)
-			continue
-		}
-		if c.Paused != nil {
-			a.surplusPause(ctx, c, "it waits for surplus solar power", now)
+	if adopt && session == "" {
+		// A charge from before this process took over: the rules decide.
+		if i := slices.IndexFunc(cs, func(c charger.Charger) bool { return c.Charging() && c.Speed != nil && !held[c.ID] }); i >= 0 {
+			session, manual, startedAt = cs[i].ID, false, now
+			a.setCarSession(session, false, now)
 		}
 	}
+	// The others wait for surplus like any charge the app didn't start. Last,
+	// so that trouble with one doesn't keep the app's own from its pause.
+	defer func() {
+		for _, c := range cs {
+			switch {
+			case !c.Charging() || c.ID == session || c.ID == a.surplusSession():
+			case held[c.ID]:
+				a.surplusPause(ctx, c, "the stop button was pressed", now)
+			case c.Speed != nil && c.Paused != nil:
+				a.surplusPause(ctx, c, "it waits for surplus solar power", now)
+			}
+		}
+	}()
 
 	// The charger it is about: the one with the app's charge, else the first
 	// with a car whose speed can be set, one that can start before the others.
@@ -275,7 +298,7 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 
 	if own && !ch.Connected() { // a fault, or it doesn't say
 		status.State = surplusNoCharger
-		a.surplusLost(ctx, ch, manual, now)
+		a.surplusLost(ctx, ch, manual, held[ch.ID], now)
 		return
 	}
 	carMu.Lock()
@@ -293,15 +316,15 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 			return
 		case charged || now.Sub(startedAt) < startGrace:
 			// The user's charge until it is stopped or unplugged: the car may
-			// go on by itself.
+			// go on by itself, or wait for its own timer.
 			if charged {
 				status.State = surplusFinished
 			}
 			return
 		}
 		a.setCarSession("", false, now) // it never began
-		a.surplusSince(now)
-		own, s.since = false, now
+		a.surplusSince(ch.ID, now)
+		return
 	}
 
 	if own && ch.Charging() {
@@ -310,13 +333,15 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 		switch {
 		case held[ch.ID]:
 			why = "the stop button was pressed"
+		case !takesPart(ch.ID):
+			why = "its car has another charger now"
 		case ch.Speed == nil:
 			why = "its charge speed can't be set any more"
-			status.State = surplusSpeedFailed
+			status.State = surplusNoSpeed
 		case s.fails >= surplusFailures:
 			why = "it doesn't follow the charge speed"
 			status.State = surplusSpeedFailed
-		case now.Sub(s.since) < surplusMinRun:
+		case now.Sub(since(ch.ID)) < surplusMinRun:
 		case blind:
 			why = "no readings from the inverter"
 			status.State = surplusNoReadings
@@ -352,8 +377,8 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 			return
 		}
 		a.setCarSession("", false, now) // the car stopped by itself
-		a.surplusSince(now)
-		s.since = now
+		a.surplusSince(ch.ID, now)
+		return
 	}
 
 	switch {
@@ -361,7 +386,7 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 		status.State = surplusStopped
 		return
 	case ch.Speed == nil:
-		status.State = surplusSpeedFailed
+		status.State = surplusNoSpeed
 		return
 	case !ch.Charging() && !canStart(ch):
 		status.State = surplusFinished
@@ -374,10 +399,7 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 		return
 	}
 	status.State = surplusWaiting
-	carMu.Lock()
-	s.since = a.Car.surplus.since // a pause above moves it
-	carMu.Unlock()
-	if ch.Charging() || covered < surplusCovered || budget < need || now.Sub(s.since) < surplusMinRun ||
+	if ch.Charging() || covered < surplusCovered || budget < need || now.Sub(since(ch.ID)) < surplusMinRun ||
 		now.Sub(s.speedAt) < surplusSpeed || slices.ContainsFunc(cs, charger.Charger.Charging) {
 		return
 	}
@@ -393,7 +415,7 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 	// The app's charge from here: a start that isn't confirmed in time may
 	// still begin.
 	a.setCarSession(ch.ID, false, now)
-	a.surplusSince(now)
+	a.surplusSince(ch.ID, now)
 	started, unsure := a.tryCommand(ctx, ch, charger.Resume, now)
 	if !started && !unsure {
 		a.setCarSession("", false, now)
@@ -408,7 +430,7 @@ func (a *App) surplusControl(ctx context.Context, cs []charger.Charger, set plan
 // surplusPause pauses a charge, and tries again after a minute when that fails.
 func (a *App) surplusPause(ctx context.Context, ch charger.Charger, why string, now time.Time) bool {
 	carMu.Lock()
-	wait := now.Sub(a.Car.surplus.pauseAt) < surplusSpeed
+	wait := now.Sub(a.Car.surplus.pauseAt[ch.ID]) < surplusSpeed
 	carMu.Unlock()
 	if wait {
 		return false
@@ -416,29 +438,44 @@ func (a *App) surplusPause(ctx context.Context, ch charger.Charger, why string, 
 	ok := a.chargerCommand(ctx, ch, charger.Pause, now)
 	carMu.Lock()
 	if !ok {
-		a.Car.surplus.pauseAt = now
+		if a.Car.surplus.pauseAt == nil {
+			a.Car.surplus.pauseAt = map[string]time.Time{}
+		}
+		a.Car.surplus.pauseAt[ch.ID] = now
 		carMu.Unlock()
 		return false
 	}
-	a.Car.surplus.pauseAt, a.Car.surplus.since = time.Time{}, now
+	delete(a.Car.surplus.pauseAt, ch.ID)
+	// Known at once, also when the chargers can't be read.
+	a.Car.Chargers = slices.Clone(a.Car.Chargers)
+	for i := range a.Car.Chargers {
+		if a.Car.Chargers[i].ID == ch.ID {
+			yes := true
+			a.Car.Chargers[i].OperatingMode, a.Car.Chargers[i].Paused = charger.ModeFinished, &yes
+		}
+	}
 	if a.Car.session == ch.ID {
 		a.Car.session, a.Car.manual = "", false
 	}
 	carMu.Unlock()
+	a.surplusSince(ch.ID, now)
 	a.LogEvent("car", "charger", "stop", fmt.Sprintf("%s: charging paused — %s", chargerName(ch), why), nil)
 	return true
 }
 
 // surplusLost pauses the app's charge on a charger that hasn't reported for
-// five minutes: whether there is surplus for it can't be followed.
-func (a *App) surplusLost(ctx context.Context, ch charger.Charger, manual bool, now time.Time) {
+// five minutes: whether there is surplus for it can't be followed. A stopped
+// one is paused right away.
+func (a *App) surplusLost(ctx context.Context, ch charger.Charger, manual, held bool, now time.Time) {
 	carMu.Lock()
 	if a.Car.surplus.lostAt.IsZero() {
 		a.Car.surplus.lostAt = now
 	}
 	lost := now.Sub(a.Car.surplus.lostAt)
 	carMu.Unlock()
-	if !manual && lost >= surplusWindow {
+	if held {
+		a.surplusPause(ctx, ch, "the stop button was pressed", now)
+	} else if !manual && lost >= surplusWindow {
 		a.surplusPause(ctx, ch, "it hasn't reported its state for 5 minutes", now)
 	}
 }
@@ -446,17 +483,20 @@ func (a *App) surplusLost(ctx context.Context, ch charger.Charger, manual bool, 
 // surplusUnread is the check when the chargers can't be read. One bridge that is
 // away is enough for that, so the command may still arrive.
 func (a *App) surplusUnread(ctx context.Context, now time.Time) {
-	set, err := a.settingsErr()
-	if a.ReadOnly || err != nil || set.CarMode != planner.CarModeSurplus {
+	if set, _ := a.carSettings(); a.ReadOnly || set.CarMode != planner.CarModeSurplus {
 		return
 	}
 	carMu.Lock()
 	session, manual := a.Car.session, a.Car.manual
-	ch, ok := chargersByID(a.Car.Chargers)[session]
+	cs, held := slices.Clone(a.Car.Chargers), maps.Clone(a.Car.held)
 	a.Car.surplus.status = &SurplusStatus{State: surplusNoCharger, ChargerID: session}
 	carMu.Unlock()
-	if ok {
-		a.surplusLost(ctx, ch, manual, now)
+	for _, ch := range cs {
+		if ch.ID == session {
+			a.surplusLost(ctx, ch, manual, held[ch.ID], now)
+		} else if held[ch.ID] && ch.Charging() {
+			a.surplusPause(ctx, ch, "the stop button was pressed", now)
+		}
 	}
 }
 
@@ -487,11 +527,7 @@ func (a *App) carChargeSurplus(ctx context.Context, action, id string) error {
 	carMu.Lock()
 	cs, session := slices.Clone(a.Car.Chargers), a.Car.session
 	carMu.Unlock()
-	if assigned := a.assignedCars(); len(assigned) > 0 {
-		cs = slices.DeleteFunc(cs, func(ch charger.Charger) bool {
-			return !slices.ContainsFunc(assigned, func(c Car) bool { return c.ChargerID == ch.ID })
-		})
-	}
+	assigned := a.assignedCars()
 	find := func(fits func(charger.Charger) bool) (charger.Charger, bool) {
 		i := slices.IndexFunc(cs, func(ch charger.Charger) bool { return (id == "" || ch.ID == id) && fits(ch) })
 		if i < 0 {
@@ -502,7 +538,10 @@ func (a *App) carChargeSurplus(ctx context.Context, action, id string) error {
 	defer a.saveChargerState(now)
 	switch action {
 	case "start":
-		ch, ok := find(func(ch charger.Charger) bool { return ch.Connected() && !ch.Charging() })
+		ch, ok := find(func(ch charger.Charger) bool {
+			return ch.Connected() && !ch.Charging() &&
+				(len(assigned) == 0 || slices.ContainsFunc(assigned, func(c Car) bool { return c.ChargerID == ch.ID }))
+		})
 		if !ok {
 			return errors.New("no connected charger to start")
 		}
@@ -513,6 +552,8 @@ func (a *App) carChargeSurplus(ctx context.Context, action, id string) error {
 		a.setCarSession(ch.ID, true, now) // unsure: it may still begin
 		carMu.Lock()
 		delete(a.Car.held, ch.ID)
+		delete(a.Car.surplus.handFails, ch.ID)
+		a.Car.sessionCharged = started // the car may still wait for its own timer
 		carMu.Unlock()
 		if !started {
 			return fmt.Errorf("%s hasn't confirmed the start yet", chargerName(ch))
@@ -528,7 +569,7 @@ func (a *App) carChargeSurplus(ctx context.Context, action, id string) error {
 			a.Car.held = map[string]bool{}
 		}
 		a.Car.held[ch.ID] = true // also when the pause fails: the loop goes on trying
-		a.Car.surplus.pauseAt = time.Time{}
+		delete(a.Car.surplus.pauseAt, ch.ID)
 		carMu.Unlock()
 		if !a.surplusPause(ctx, ch, "the stop button was pressed", now) && ch.Charging() {
 			return fmt.Errorf("stop on %s failed, trying again (see the activity log)", chargerName(ch))
@@ -539,10 +580,46 @@ func (a *App) carChargeSurplus(ctx context.Context, action, id string) error {
 	return nil
 }
 
-func (a *App) surplusSince(now time.Time) {
+func (a *App) surplusSince(id string, now time.Time) {
 	carMu.Lock()
 	defer carMu.Unlock()
-	a.Car.surplus.since = now
+	if a.Car.surplus.since == nil {
+		a.Car.surplus.since = map[string]time.Time{}
+	}
+	a.Car.surplus.since[id] = now
+}
+
+// surplusSession is the charger running the app's charge, also in a web server
+// that doesn't run the car loop.
+func (a *App) surplusSession() string {
+	carMu.Lock()
+	loop, session := a.Car.loop, a.Car.session
+	carMu.Unlock()
+	if !loop {
+		return a.storedChargers(time.Now().Add(-carStateMaxAge)).session
+	}
+	return session
+}
+
+// surplusReplan makes a plan without the car. Should the mode end meanwhile, the
+// car loop plans again.
+func (a *App) surplusReplan(now time.Time) {
+	a.replanFor("surplus", "the car charges with surplus solar power, not from the plan", now)
+	if set, err := a.settingsErr(); err == nil && set.CarMode != planner.CarModeSurplus {
+		carMu.Lock()
+		a.Car.replanKey = ""
+		carMu.Unlock()
+	}
+}
+
+// surplusGone forgets the charge that was to be paused after the mode.
+func (a *App) surplusGone() {
+	if err := a.Planner.Store().UpdateSettings(func(st *planner.Settings) error {
+		st.CarSurplusLeaving = ""
+		return nil
+	}); err != nil {
+		log.Printf("car: settings: %v", err)
+	}
 }
 
 // surplusAmps is the speed the last minute's surplus carries, with what may be
@@ -627,20 +704,21 @@ func (a *App) handSpeed(ctx context.Context, ch charger.Charger, set planner.Set
 func (a *App) surplusLeft(ctx context.Context, cs []charger.Charger, set planner.Settings, now time.Time) {
 	carMu.Lock()
 	a.Car.surplus.status, a.Car.surplus.adopt = nil, false
-	leaving, at := a.Car.surplus.leaving, a.Car.surplus.leavingAt
+	if set.CarSurplusLeaving != "" && a.Car.surplus.leavingAt.IsZero() {
+		a.Car.surplus.leavingAt = now
+	}
+	at := a.Car.surplus.leavingAt
 	carMu.Unlock()
-	if leaving != "" {
+	if set.CarSurplusLeaving != "" && !a.ReadOnly {
 		// The pause when the mode ended may have failed, or come before the
 		// car drew.
-		ch, ok := chargersByID(cs)[leaving]
-		over := ok && !ch.Charging() && (paused(ch) || !ch.Connected() || time.Since(at) >= startGrace)
+		ch, ok := chargersByID(cs)[set.CarSurplusLeaving]
+		over := ok && !ch.Charging() && (paused(ch) || ch.OperatingMode == charger.ModeDisconnected || now.Sub(at) >= startGrace)
 		if ok && ch.Charging() {
 			over = a.surplusPause(ctx, ch, "charging with surplus is over", now)
 		}
 		if over {
-			carMu.Lock()
-			a.Car.surplus.leaving = ""
-			carMu.Unlock()
+			a.surplusGone()
 		}
 	}
 	if len(set.CarSpeedA) == 0 {

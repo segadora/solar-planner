@@ -342,13 +342,17 @@ function surplusText(s: SurplusStatus | null | undefined, t: (k: string) => stri
     case 'stopped':
       return t('Stopped by you until the car is unplugged or the mode is chosen again.')
     case 'finished':
-      return t('The car has stopped charging by itself.')
+      return t("The car isn't taking any charge right now.")
     case 'no_readings':
       return t('No readings from the inverter, so the surplus is unknown.')
     case 'speed_failed':
       return t("The charger doesn't follow the charge speed. Tried again after 30 minutes.")
     case 'no_charger':
       return t("The charger doesn't report its state. A surplus charge is paused after 5 minutes.")
+    case 'no_speed':
+      return t("This charger's speed can't be set, so it can't follow the surplus.")
+    case 'read_only':
+      return t('Only shown here: another instance controls the charger.')
     case 'unplugged':
       return t('No car')
     case 'waiting':

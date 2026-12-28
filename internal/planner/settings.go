@@ -110,6 +110,9 @@ type Settings struct {
 	// CarSpeedA is each charger's charge speed (A) set by hand, by charger
 	// id, while the surplus mode sets the speed; it is empty once returned.
 	CarSpeedA map[string]int `json:"car_speed_a,omitempty"`
+	// CarSurplusLeaving is the charger whose surplus charge must still be
+	// paused, now that the mode is over; empty once it is.
+	CarSurplusLeaving string `json:"car_surplus_leaving,omitempty"`
 	// CarSurplusGridW is how much the surplus mode may buy from the grid (W):
 	// a charge starts that much earlier and runs that much faster.
 	CarSurplusGridW float64 `json:"car_surplus_grid_w"`
