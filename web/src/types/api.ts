@@ -148,10 +148,12 @@ export interface CarView {
 }
 
 export interface SurplusStatus {
-  State: 'unplugged' | 'waiting' | 'charging' | 'manual' | 'stopped' | 'finished' | 'no_readings' | 'speed_failed'
+  State: 'unplugged' | 'waiting' | 'charging' | 'manual' | 'stopped' | 'finished' | 'no_readings' | 'speed_failed' | 'no_charger'
+  /** the charger it is about; empty without one */
+  ChargerID: string
   /** the surplus averaged over five minutes, W */
   AvgW: number
-  /** what starting takes, W */
+  /** the surplus a charge takes, what may be bought taken off, W */
   NeedW: number
   /** the charge speed while charging, A per phase */
   Amps: number
@@ -186,6 +188,8 @@ export interface CarStatus {
   Mode?: string
   /** what the surplus mode is doing; absent in the other modes, and until its first check */
   Surplus?: SurplusStatus | null
+  /** what the surplus mode may buy from the grid, W */
+  SurplusGridW?: number
 }
 
 export interface Car {

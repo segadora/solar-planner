@@ -23,8 +23,8 @@ func TestSurplusW(t *testing.T) {
 		{"-5000", "0", 5000, true},
 		{"-5000", "2000", 5000, true},  // the battery charges too: still exported
 		{"-5000", "-3000", 2000, true}, // 3 kW of it is sold from the battery
-		{"-2000", "-3000", 0, true},
-		{"1500", "0", 0, true},
+		{"-2000", "-3000", -1000, true},
+		{"1500", "0", -1500, true},
 		{"-5000", "", 0, false},
 		{"", "0", 0, false},
 		{"NaN", "0", 0, false},
@@ -65,10 +65,16 @@ type sunCharger struct {
 	cs       []charger.Charger
 	cmds     []string
 	limitErr error
+	slow     bool // a start isn't confirmed in time
+	stuck    bool // a pause fails
+	down     bool // the chargers can't be read
 }
 
 func (s *sunCharger) Configured() bool { return true }
 func (s *sunCharger) Chargers(context.Context) ([]charger.Charger, error) {
+	if s.down {
+		return nil, errors.New("the other bridge is not connected")
+	}
 	return slices.Clone(s.cs), nil
 }
 func (s *sunCharger) set(id string, mode int, paused bool) {
@@ -80,6 +86,12 @@ func (s *sunCharger) set(id string, mode int, paused bool) {
 }
 func (s *sunCharger) Command(_ context.Context, id, action string) error {
 	s.cmds = append(s.cmds, action+" "+id)
+	if action == charger.Resume && s.slow {
+		return errors.New("the charger accepted the start, but the car doesn't charge")
+	}
+	if action == charger.Pause && s.stuck {
+		return errors.New("no answer")
+	}
 	if action == charger.Resume {
 		s.set(id, charger.ModeCharging, false)
 	} else {
@@ -428,4 +440,270 @@ func TestSurplusOverOCPP(t *testing.T) {
 	}
 	inv.vals[solar.TopicGrid] = "200"
 	step(8*time.Minute, charger.ModeFinished)
+}
+
+// The rest are ways a charge could go on without sun, or a button be ignored.
+
+// restart is a new process on the same database.
+func (s *sunny) restart() {
+	s.t.Helper()
+	carMu.Lock()
+	s.Car = carState{loop: true, surplus: surplusState{adopt: true}}
+	carMu.Unlock()
+	s.restoreCar(true)
+}
+
+func charging(t *testing.T) *sunny {
+	t.Helper()
+	s := sunApp(t)
+	s.now = time.Now().UTC()
+	s.sun(9000)
+	s.run(6 * time.Minute)
+	s.want("charging", "resume fox")
+	return s
+}
+
+func TestSurplusSpeedControlLost(t *testing.T) {
+	s := charging(t)
+	s.ch.cs[0].Speed = nil
+	s.sun(0)
+	s.run(time.Minute)
+	s.want("speed_failed", "pause fox")
+}
+
+func TestSurplusOnlyAssignedChargers(t *testing.T) {
+	s := sunApp(t)
+	if _, err := s.SaveCar(Car{Name: "Blue", CapacityKWh: 60, MaxKW: 11, ChargerID: "zap"}); err != nil {
+		t.Fatal(err)
+	}
+	s.sun(9000)
+	s.run(20 * time.Minute)
+	if got := s.ch.take(); len(got) != 0 {
+		t.Errorf("a charger without a car was asked %q", got)
+	}
+}
+
+func TestSurplusReadOnlySendsNothing(t *testing.T) {
+	s := sunApp(t)
+	s.ReadOnly = true
+	s.sun(9000)
+	s.run(20 * time.Minute)
+	if got := s.ch.take(); len(got) != 0 {
+		t.Errorf("sent %q", got)
+	}
+	if err := s.sendCarLimit(t.Context(), s.ch.cs[0], 8); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("limit: %v", err)
+	}
+	if err := s.CarSurplusGrid(800); !errors.Is(err, ErrReadOnly) {
+		t.Errorf("grid: %v", err)
+	}
+}
+
+func TestSurplusRestartKeepsTheButtons(t *testing.T) {
+	s := charging(t)
+	if err := s.CarCharge(t.Context(), "stop"); err != nil {
+		t.Fatal(err)
+	}
+	s.want("charging", "pause fox") // the status is the last check's
+	s.restart()
+	s.run(20 * time.Minute)
+	s.want("stopped")
+	if err := s.CarCharge(t.Context(), "start"); err != nil {
+		t.Fatal(err)
+	}
+	s.sun(0)
+	s.run(time.Minute)
+	s.want("manual", "resume fox")
+	s.restart()
+	s.run(30 * time.Minute)
+	s.want("manual")
+	if !s.ch.cs[0].Charging() {
+		t.Error("the restart ended the start button's charge")
+	}
+}
+
+func TestSurplusSlowStart(t *testing.T) {
+	for _, button := range []bool{false, true} {
+		s := sunApp(t)
+		s.now = time.Now().UTC()
+		s.ch.slow = true
+		if button {
+			if err := s.CarCharge(t.Context(), "start"); err == nil {
+				t.Error("an unconfirmed start was reported as done")
+			}
+		} else {
+			s.sun(9000)
+			s.run(5 * time.Minute)
+		}
+		if got := s.ch.take(); !slices.Equal(got, []string{"resume fox"}) {
+			t.Errorf("button %v: %q", button, got)
+		}
+		s.ch.set("fox", charger.ModeCharging, false) // it begins after all
+		s.run(20 * time.Minute)
+		if got := s.ch.take(); len(got) != 0 || !s.ch.cs[0].Charging() {
+			t.Errorf("button %v: the late charge was asked %q", button, got)
+		}
+	}
+}
+
+func TestSurplusManualChargeRests(t *testing.T) {
+	s := sunApp(t)
+	s.now = time.Now().UTC()
+	if err := s.CarCharge(t.Context(), "start"); err != nil {
+		t.Fatal(err)
+	}
+	s.run(5 * time.Minute)
+	s.want("manual", "resume fox")
+	s.ch.set("fox", charger.ModeFinished, false) // the car's own timer
+	s.run(10 * time.Minute)
+	s.want("finished")
+	s.ch.set("fox", charger.ModeCharging, false)
+	s.run(10 * time.Minute)
+	s.want("manual")
+}
+
+func TestSurplusSettingsUnreadable(t *testing.T) {
+	s := charging(t)
+	if err := s.CarCharge(t.Context(), "stop"); err != nil {
+		t.Fatal(err)
+	}
+	s.ch.take()
+	if _, err := s.DB.Exec(`UPDATE planner_settings SET settings = '{"car_mode": 5}'`); err != nil {
+		t.Fatal(err)
+	}
+	s.run(time.Minute)
+	if err := s.CarCharge(t.Context(), "start"); err == nil {
+		t.Error("started without knowing the mode")
+	}
+	if _, err := s.DB.Exec(`UPDATE planner_settings SET settings = '{"car_mode": "surplus", "car_speed_a": {"fox": 13}}'`); err != nil {
+		t.Fatal(err)
+	}
+	s.run(20 * time.Minute)
+	s.want("stopped")
+}
+
+func TestSurplusUnpluggedClearsDone(t *testing.T) {
+	s := sunApp(t)
+	s.Car.done, s.Car.idle = map[string]bool{"fox": true}, map[string]time.Time{"fox": s.now.Add(time.Hour)}
+	s.ch.set("fox", charger.ModeDisconnected, false)
+	s.run(15 * time.Second)
+	if len(s.Car.done) != 0 || len(s.Car.idle) != 0 {
+		t.Errorf("done %v, idle %v", s.Car.done, s.Car.idle)
+	}
+}
+
+func TestSurplusChargersUnread(t *testing.T) {
+	s := charging(t)
+	s.ch.down = true
+	s.run(4 * time.Minute)
+	s.want("no_charger")
+	s.run(2 * time.Minute)
+	s.want("no_charger", "pause fox")
+}
+
+func TestSurplusFaultKeepsTheStop(t *testing.T) {
+	s := charging(t)
+	if err := s.CarCharge(t.Context(), "stop"); err != nil {
+		t.Fatal(err)
+	}
+	s.ch.set("fox", charger.ModeUnknown, false)
+	s.run(time.Minute)
+	s.ch.set("fox", charger.ModeFinished, true)
+	s.run(20 * time.Minute)
+	s.want("stopped", "pause fox")
+}
+
+func TestSurplusStopTriesAgain(t *testing.T) {
+	s := charging(t)
+	s.ch.stuck = true
+	if err := s.CarCharge(t.Context(), "stop"); err == nil {
+		t.Error("a failed stop was reported as done")
+	}
+	s.ch.stuck = false
+	s.run(3 * time.Minute)
+	if s.ch.cs[0].Charging() {
+		t.Error("the stop was given up")
+	}
+}
+
+func TestSurplusLeavingPausesInTheEnd(t *testing.T) {
+	s := charging(t)
+	s.ch.stuck = true
+	if err := s.CarSetMode(t.Context(), "later"); err != nil {
+		t.Fatal(err)
+	}
+	s.run(30 * time.Second)
+	s.ch.stuck = false
+	s.run(3 * time.Minute)
+	if s.ch.cs[0].Charging() {
+		t.Error("the charge goes on after the mode")
+	}
+}
+
+func TestSurplusSpeedReturnGivesUp(t *testing.T) {
+	s := charging(t)
+	s.sun(4500)
+	s.run(2 * time.Minute)
+	if err := s.CarSetMode(t.Context(), "later"); err != nil {
+		t.Fatal(err)
+	}
+	s.ch.take()
+	s.ch.limitErr = errors.New("rejected")
+	s.run(20 * time.Minute)
+	if got := s.ch.take(); len(got) != surplusFailures {
+		t.Errorf("tried %q", got)
+	}
+}
+
+func TestSurplusRemembersALateCharger(t *testing.T) {
+	s := sunApp(t)
+	no := false
+	s.ch.cs = append(s.ch.cs, charger.Charger{ID: "two", OperatingMode: charger.ModeRequesting, Paused: &no,
+		Speed: &charger.Speed{MinA: 6, MaxA: 16, LimitA: 12}})
+	s.run(15 * time.Second)
+	if got := s.settings().CarSpeedA; got["fox"] != 13 || got["two"] != 12 {
+		t.Errorf("speeds %v", got)
+	}
+}
+
+func TestSurplusFromTheGrid(t *testing.T) {
+	s := sunApp(t)
+	for _, w := range []int{-1, 3001} {
+		if err := s.CarSurplusGrid(w); err == nil {
+			t.Errorf("%d W taken", w)
+		}
+	}
+	if err := s.CarSurplusGrid(800); err != nil {
+		t.Fatal(err)
+	}
+	s.sun(3300) // 40 W short of 4140 − 800
+	s.run(10 * time.Minute)
+	s.want("waiting")
+	if st := s.CarStatus(); st.Surplus.NeedW != 3340 || st.SurplusGridW != 800 || st.Surplus.ChargerID != "fox" {
+		t.Errorf("%+v, %v W", st.Surplus, st.SurplusGridW)
+	}
+	s.sun(3400)
+	s.run(6 * time.Minute)
+	s.want("charging", "6A fox", "resume fox")
+	s.sun(6200) // and 800 are 10.1 A
+	s.run(3 * time.Minute)
+	if got := s.ch.take(); got[len(got)-1] != "10A fox" {
+		t.Errorf("%q", got)
+	}
+	s.sun(3000)
+	s.run(8 * time.Minute)
+	if s.ch.cs[0].Charging() {
+		t.Error("charging with more than 800 W from the grid")
+	}
+}
+
+func TestSurplusOldPlanDoesNotHold(t *testing.T) {
+	p := &planner.Plan{Slots: make([]planner.SlotView, 1)}
+	p.Slots[0].Mode, p.Slots[0].Hold = planner.LoadFirst, true
+	if d := desiredFromPlan(p, planner.Settings{CarMode: "surplus"}); d.Hold {
+		t.Error("held in surplus mode")
+	}
+	if d := desiredFromPlan(p, planner.Settings{}); !d.Hold {
+		t.Error("not held")
+	}
 }

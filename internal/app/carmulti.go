@@ -85,6 +85,7 @@ type chargerSnapshot struct {
 	done    map[string]bool // see carState.done
 	session string          // the charger running the app's own charge
 	manual  bool            // the start button asked for it
+	held    map[string]bool // see carState.held
 }
 
 // seenChargers is the car loop's snapshot. The jobs read what the web server
@@ -100,11 +101,11 @@ func (a *App) seenChargers(now time.Time) chargerSnapshot {
 }
 
 func (a *App) storedChargers(since time.Time) chargerSnapshot {
-	s := chargerSnapshot{done: map[string]bool{}}
+	s := chargerSnapshot{done: map[string]bool{}, held: map[string]bool{}}
 	if a.DB == nil {
 		return s
 	}
-	rows, err := a.DB.Query(`SELECT charger_id, mode, paused, done, session, manual FROM charger_state WHERE updated > $1 ORDER BY charger_id`, since.UnixMilli())
+	rows, err := a.DB.Query(`SELECT charger_id, mode, paused, done, session, manual, held FROM charger_state WHERE updated > $1 ORDER BY charger_id`, since.UnixMilli())
 	if err != nil {
 		log.Printf("chargers: %v", err)
 		return s
@@ -112,14 +113,17 @@ func (a *App) storedChargers(since time.Time) chargerSnapshot {
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var c charger.Charger
-		var done, session, manual bool
-		if err := rows.Scan(&c.ID, &c.OperatingMode, &c.Paused, &done, &session, &manual); err != nil {
+		var done, session, manual, held bool
+		if err := rows.Scan(&c.ID, &c.OperatingMode, &c.Paused, &done, &session, &manual, &held); err != nil {
 			log.Printf("chargers: %v", err)
 			break
 		}
 		s.cs = append(s.cs, c)
 		if done {
 			s.done[c.ID] = true
+		}
+		if held {
+			s.held[c.ID] = true
 		}
 		if session {
 			s.session, s.manual = c.ID, manual
@@ -135,16 +139,17 @@ func (a *App) saveChargerState(now time.Time) {
 	carMu.Lock()
 	loop := a.Car.loop
 	cs, done, session, manual := slices.Clone(a.Car.Chargers), maps.Clone(a.Car.done), a.Car.session, a.Car.manual
+	held := maps.Clone(a.Car.held)
 	carMu.Unlock()
 	if !loop || a.DB == nil {
 		return
 	}
 	for _, c := range cs {
-		if _, err := a.DB.Exec(`INSERT INTO charger_state (charger_id, mode, paused, done, session, manual, updated)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)
+		if _, err := a.DB.Exec(`INSERT INTO charger_state (charger_id, mode, paused, done, session, manual, updated, held)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			ON CONFLICT (charger_id) DO UPDATE SET mode = EXCLUDED.mode, paused = EXCLUDED.paused,
-				done = EXCLUDED.done, session = EXCLUDED.session, manual = EXCLUDED.manual, updated = EXCLUDED.updated`,
-			c.ID, c.OperatingMode, c.Paused, done[c.ID], c.ID == session, c.ID == session && manual, now.UnixMilli()); err != nil {
+				done = EXCLUDED.done, session = EXCLUDED.session, manual = EXCLUDED.manual, updated = EXCLUDED.updated, held = EXCLUDED.held`,
+			c.ID, c.OperatingMode, c.Paused, done[c.ID], c.ID == session, c.ID == session && manual, now.UnixMilli(), held[c.ID]); err != nil {
 			log.Printf("chargers: %v", err)
 		}
 	}
@@ -239,8 +244,13 @@ func (a *App) chargerLabel(ch charger.Charger) string {
 
 // restoreCar takes over from the previous web server, with several cars: a
 // car that is done stays done, and a charge it was running (charging says one
-// was) is still the app's. With a single car nothing is restored.
+// was) is still the app's. With a single car nothing is restored, except in
+// surplus mode (restoreSurplus).
 func (a *App) restoreCar(charging bool) {
+	if a.settings().CarMode == planner.CarModeSurplus {
+		a.restoreSurplus(time.Now())
+		return
+	}
 	if len(a.assignedCars()) == 0 {
 		return
 	}
@@ -673,13 +683,13 @@ func (a *App) carChargeSeveral(ctx context.Context, action, id string, assigned 
 // mode) from starting it again for the rest of its turn.
 func (a *App) holdCharger(id string, car Car, now time.Time) {
 	current, _ := a.plannedCars(now)
-	mode := a.settings().CarMode
+	nowMode := a.settings().CarMode == "now"
 	carMu.Lock()
 	defer carMu.Unlock()
 	if a.Car.session == id {
 		a.Car.session, a.Car.manual = "", false
 	}
-	if mode == "now" || mode == planner.CarModeSurplus || current == car.ID {
+	if nowMode || current == car.ID {
 		if a.Car.held == nil {
 			a.Car.held = map[string]bool{}
 		}

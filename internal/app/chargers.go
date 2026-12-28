@@ -98,7 +98,14 @@ func (a *App) CarLimit(ctx context.Context, id string, amps int) error {
 	if amps < ch.Speed.MinA || amps > ch.Speed.MaxA {
 		return fmt.Errorf("the charge speed must be %d to %d A", ch.Speed.MinA, ch.Speed.MaxA)
 	}
-	if set := a.settings(); set.CarMode == planner.CarModeSurplus {
+	set, err := a.settingsErr()
+	if err != nil {
+		return err
+	}
+	carMu.Lock()
+	delete(a.Car.surplus.handFails, id)
+	carMu.Unlock()
+	if set.CarMode == planner.CarModeSurplus {
 		// The surplus sets the speed: this one is for the start button's
 		// charge, and for when the mode ends.
 		a.saveCarSpeeds(func(st *planner.Settings) {
@@ -120,13 +127,16 @@ func (a *App) CarLimit(ctx context.Context, id string, amps int) error {
 			delete(st.CarSpeedA, id) // this one stands instead
 		})
 	}
-	err := a.sendCarLimit(ctx, ch, amps)
+	err = a.sendCarLimit(ctx, ch, amps)
 	a.LogEvent("car", "charger", "limit", fmt.Sprintf("%s: charge speed %d A", chargerName(ch), amps), err)
 	return err
 }
 
 // sendCarLimit limits a charger that reports a speed.
 func (a *App) sendCarLimit(ctx context.Context, ch charger.Charger, amps int) error {
+	if a.ReadOnly {
+		return ErrReadOnly
+	}
 	src, ok := a.Chargers.(charger.SpeedSource)
 	if !ok {
 		return charger.ErrNoSpeed

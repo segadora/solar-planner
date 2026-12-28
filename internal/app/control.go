@@ -412,7 +412,7 @@ func desiredFromPlan(p *planner.Plan, set planner.Settings) DesiredMode {
 	// A Battery first half hour that doesn't charge is a hold. The daily full
 	// charge isn't one: a battery that is behind the plan still charges.
 	d.Hold = s.Mode == planner.BatteryFirst && !s.Charging && !s.FullCharge
-	if s.Hold { // the car has the half hour
+	if s.Hold && set.CarMode != planner.CarModeSurplus { // the car has the half hour
 		d.Hold = true
 	}
 	return d

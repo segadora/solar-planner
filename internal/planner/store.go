@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
 
 type Store struct {
-	db *sql.DB
+	settingsMu sync.Mutex // UpdateSettings
+	db         *sql.DB
 }
 
 // NewStore wraps db; the tables come from the migrations.
@@ -131,6 +133,21 @@ func (s *Store) Settings() (Settings, error) {
 		return st, err
 	}
 	return st, nil
+}
+
+// UpdateSettings changes the saved settings, one change at a time, so changes
+// made at once don't undo each other. An error from change saves nothing.
+func (s *Store) UpdateSettings(change func(*Settings) error) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	st, err := s.Settings()
+	if err != nil {
+		return err
+	}
+	if err := change(&st); err != nil {
+		return err
+	}
+	return s.SaveSettings(st)
 }
 
 func (s *Store) SaveSettings(st Settings) error {

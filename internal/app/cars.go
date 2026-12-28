@@ -210,12 +210,10 @@ func (a *App) mirrorDefaultCar() error {
 	if err != nil && !errors.Is(err, ErrCarNotFound) {
 		return err
 	}
-	st, err := a.Planner.Store().Settings()
-	if err != nil {
-		return err
-	}
-	st.CarCapacityKWh, st.CarMaxKW, st.CarReadyBy = c.CapacityKWh, c.MaxKW, c.ReadyBy
-	return a.Planner.Store().SaveSettings(st)
+	return a.Planner.Store().UpdateSettings(func(st *planner.Settings) error {
+		st.CarCapacityKWh, st.CarMaxKW, st.CarReadyBy = c.CapacityKWh, c.MaxKW, c.ReadyBy
+		return nil
+	})
 }
 
 // SeedCar turns the car settings from before the cars list into the first,

@@ -88,6 +88,24 @@ func carPlanHandler(a *app.App) http.HandlerFunc {
 	}
 }
 
+// carSurplusGridHandler is POST /api/car/surplus-grid with watts= (query or
+// form): how much charging with surplus may take from the grid.
+func carSurplusGridHandler(a *app.App) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		watts, err := strconv.Atoi(r.FormValue("watts"))
+		if err != nil {
+			err = errors.New("watts must be a whole number")
+		} else {
+			err = a.CarSurplusGrid(watts)
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "watts": watts})
+	}
+}
+
 // carLimitHandler is POST /api/car/limit with charger= and amps= (query or
 // form): the charge speed of a charger that reports a "speed" in /api/app.
 func carLimitHandler(a *app.App) http.HandlerFunc {

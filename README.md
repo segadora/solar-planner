@@ -531,12 +531,16 @@ can be set, but no plan, prices or car.
   after 5 minutes without readings. A charge and a pause last at least
   5 minutes. A short cloud is bridged at the lowest speed, from the grid.
 - The speed follows the last minute's surplus, at most once a minute.
+- **Allowed from the grid** (0 to 3000 W, `POST /api/car/surplus-grid?watts=800`)
+  counts as surplus too: with 800 W a charge starts at 3.3 kW and buys up to
+  800 W on average.
 - The house battery isn't held, and the plan leaves the car out.
 - The start button charges until it is stopped, at the speed set by hand; the
   stop button holds until the car is unplugged or the mode is chosen again.
-  Leaving the mode returns the speed set by hand.
+  Leaving the mode returns the speed set by hand. A restart keeps all of it.
+- Once a car has a charger of its own, chargers without a car are left alone.
 - A charger that doesn't follow the speed three times in a row is stopped and
-  tried again after 30 minutes.
+  tried again after 30 minutes. One that stops reporting is stopped after 5.
 
 ### Zaptec bridge
 
