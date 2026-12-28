@@ -180,6 +180,9 @@ func (a *App) carDrawKW(set planner.Settings) float64 {
 // carPlanInputs is the cars' part of the plan inputs: one per car with its own
 // charger, or the single car.
 func (a *App) carPlanInputs() []planner.CarInput {
+	if a.settings().CarMode == planner.CarModeSurplus {
+		return nil // the car takes surplus, nothing the plan could place
+	}
 	cars := a.assignedCars()
 	if len(cars) == 0 {
 		return []planner.CarInput{a.carPlanInput()}
@@ -670,13 +673,13 @@ func (a *App) carChargeSeveral(ctx context.Context, action, id string, assigned 
 // mode) from starting it again for the rest of its turn.
 func (a *App) holdCharger(id string, car Car, now time.Time) {
 	current, _ := a.plannedCars(now)
-	nowMode := a.settings().CarMode == "now"
+	mode := a.settings().CarMode
 	carMu.Lock()
 	defer carMu.Unlock()
 	if a.Car.session == id {
 		a.Car.session, a.Car.manual = "", false
 	}
-	if nowMode || current == car.ID {
+	if mode == "now" || mode == planner.CarModeSurplus || current == car.ID {
 		if a.Car.held == nil {
 			a.Car.held = map[string]bool{}
 		}

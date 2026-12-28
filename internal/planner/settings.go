@@ -105,7 +105,11 @@ type Settings struct {
 	// until it is switched back; empty and "later" leave charging to the
 	// plan's cheapest hours (a charge started outside them is paused so
 	// the plan charges the car later instead).
+	// CarModeSurplus charges only from solar power that would be exported.
 	CarMode string `json:"car_mode"`
+	// CarSpeedA is each charger's charge speed (A) set by hand, by charger
+	// id, while the surplus mode sets the speed; it is empty once returned.
+	CarSpeedA map[string]int `json:"car_speed_a,omitempty"`
 	// CarBattery is what the house battery does while the car charges:
 	// empty and CarBatteryHold hold it (no grid charging, no discharge),
 	// CarBatteryNothing leaves it to its own plan, grid charging only as
@@ -118,12 +122,18 @@ const (
 	CarBatteryNothing = "nothing"
 )
 
+// CarModeSurplus is the CarMode that charges with surplus solar power.
+const CarModeSurplus = "surplus"
+
 // CarFuseHeadroomA is how far below the fuse size (per phase) the total draw
 // stays while the house battery charges next to the car.
 const CarFuseHeadroomA = 10.0
 
-// HoldsForCar reports whether the battery is held while the car charges.
-func (s Settings) HoldsForCar() bool { return s.CarBattery != CarBatteryNothing }
+// HoldsForCar reports whether the battery is held while the car charges. Not in
+// surplus mode: a held battery doesn't charge, which would look like surplus.
+func (s Settings) HoldsForCar() bool {
+	return s.CarBattery != CarBatteryNothing && s.CarMode != CarModeSurplus
+}
 
 // CarDrawKW is what a charging car draws: its full power, because the
 // charging speed can't be controlled.
@@ -437,7 +447,10 @@ func plannerFromForm(f url.Values, st *Settings) error {
 		st.PVForecast = v
 	}
 	if st.CarCapacityKWh == 0 {
-		st.CarMaxKW, st.CarReadyBy, st.CarMode = 0, "", "" // car charging off: clear the rest
+		st.CarMaxKW, st.CarReadyBy = 0, "" // car charging off: clear the rest
+		if st.CarMode != CarModeSurplus {  // which needs no car
+			st.CarMode = ""
+		}
 	} else if st.CarMaxKW <= 0 {
 		st.CarMaxKW = 11 // a common three-phase 16 A home charger
 	}

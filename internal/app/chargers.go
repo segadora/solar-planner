@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"time"
 
 	"solar-planner/internal/charger"
+	"solar-planner/internal/planner"
 )
 
 // Chargers is what the car loop controls: the hub of the bridges' connections.
@@ -90,18 +92,48 @@ func (a *App) CarLimit(ctx context.Context, id string, amps int) error {
 	if i < 0 {
 		return errors.New("the charger is not reporting")
 	}
-	src, ok := a.Chargers.(charger.SpeedSource)
-	if !ok || ch.Speed == nil {
+	if ch.Speed == nil {
 		return charger.ErrNoSpeed
 	}
 	if amps < ch.Speed.MinA || amps > ch.Speed.MaxA {
 		return fmt.Errorf("the charge speed must be %d to %d A", ch.Speed.MinA, ch.Speed.MaxA)
 	}
+	if set := a.settings(); set.CarMode == planner.CarModeSurplus {
+		// The surplus sets the speed: this one is for the start button's
+		// charge, and for when the mode ends.
+		a.saveCarSpeeds(func(st *planner.Settings) {
+			st.CarSpeedA = maps.Clone(st.CarSpeedA)
+			if st.CarSpeedA == nil {
+				st.CarSpeedA = map[string]int{}
+			}
+			st.CarSpeedA[id] = amps
+		})
+		carMu.Lock()
+		manual := a.Car.manual && a.Car.session == id
+		carMu.Unlock()
+		if !manual {
+			return nil
+		}
+	} else if _, ok := set.CarSpeedA[id]; ok {
+		a.saveCarSpeeds(func(st *planner.Settings) {
+			st.CarSpeedA = maps.Clone(st.CarSpeedA)
+			delete(st.CarSpeedA, id) // this one stands instead
+		})
+	}
+	err := a.sendCarLimit(ctx, ch, amps)
+	a.LogEvent("car", "charger", "limit", fmt.Sprintf("%s: charge speed %d A", chargerName(ch), amps), err)
+	return err
+}
+
+// sendCarLimit limits a charger that reports a speed.
+func (a *App) sendCarLimit(ctx context.Context, ch charger.Charger, amps int) error {
+	src, ok := a.Chargers.(charger.SpeedSource)
+	if !ok {
+		return charger.ErrNoSpeed
+	}
 	ctx, cancel := context.WithTimeout(ctx, carPollTimeout)
 	defer cancel()
-	err := src.SetLimit(ctx, id, amps)
-	a.LogEvent("car", "charger", "limit", fmt.Sprintf("%s: charge speed %d A", chargerName(ch), amps), err)
-	if err != nil {
+	if err := src.SetLimit(ctx, ch.ID, amps); err != nil {
 		return err
 	}
 	// Shown at once; the bridge's next report says the same.
@@ -109,7 +141,7 @@ func (a *App) CarLimit(ctx context.Context, id string, amps int) error {
 	defer carMu.Unlock()
 	cs := slices.Clone(a.Car.Chargers)
 	for i := range cs {
-		if cs[i].ID == id && cs[i].Speed != nil {
+		if cs[i].ID == ch.ID && cs[i].Speed != nil {
 			speed := *cs[i].Speed
 			speed.LimitA = amps
 			cs[i].Speed = &speed

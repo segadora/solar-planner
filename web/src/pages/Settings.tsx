@@ -22,7 +22,7 @@ import {
 import { CarsCard } from '@/components/settings/CarsCard'
 import { RecordingCard } from '@/components/settings/RecordingCard'
 import { IntegrationSwitch, IntegrationStatus } from '@/components/IntegrationSwitch'
-import type { Settings as S, SettingsPageData, Charger, Credentials, IntegrationState, MQTTStatus, CarView } from '@/types/api'
+import type { Settings as S, SettingsPageData, Charger, Credentials, IntegrationState, MQTTStatus, CarStatus, CarView, SurplusStatus } from '@/types/api'
 
 function ConfiguredBadge({ on }: { on: boolean }) {
   const { t } = useI18n()
@@ -272,8 +272,9 @@ function CarControls({ cars }: { cars: CarView[] }) {
 }
 
 /** One charger: its state, start and stop (unless its car has them above),
- * and the charge speed where the charger lets it be set. */
-function ChargerRow({ ch, buttons }: { ch: Charger; buttons: boolean }) {
+ * and the charge speed where the charger lets it be set (automatic: the
+ * surplus sets it). */
+function ChargerRow({ ch, buttons, automatic }: { ch: Charger; buttons: boolean; automatic: boolean }) {
   const { t } = useI18n()
   const { refresh } = useAppState()
   const [err, setErr] = useState('')
@@ -315,7 +316,7 @@ function ChargerRow({ ch, buttons }: { ch: Charger; buttons: boolean }) {
           {speed ? (
             <label className="flex items-center gap-2">
               {t('Charge speed')}
-              <select value={speed.limitA ?? ''} disabled={busy} aria-label={`${t('Charge speed')} ${name}`}
+              <select value={speed.limitA ?? ''} disabled={busy || automatic} aria-label={`${t('Charge speed')} ${name}`}
                 onChange={(e) => send('/car/limit', { charger: ch.id, amps: e.target.value })}
                 className="h-9 rounded-md border bg-transparent px-2 text-sm">
                 {speed.limitA ? null : <option value="" disabled>{t('unknown')}</option>}
@@ -327,6 +328,76 @@ function ChargerRow({ ch, buttons }: { ch: Charger; buttons: boolean }) {
       ) : null}
       <ErrorNote>{err}</ErrorNote>
     </li>
+  )
+}
+
+/** What the surplus mode is doing, in one line. */
+function surplusText(s: SurplusStatus | null | undefined, t: (k: string) => string): string {
+  const kw = (w: number) => `${fixed(w / 1000, 1)} kW`
+  switch (s?.State) {
+    case 'charging':
+      return `${t('Charging with surplus')}${s.Amps ? ` · ${s.Amps} A` : ''} · ${t('surplus over 5 min')}: ${kw(s.AvgW)}`
+    case 'manual':
+      return t('Charging until you stop it, also without surplus.')
+    case 'stopped':
+      return t('Stopped by you until the car is unplugged or the mode is chosen again.')
+    case 'finished':
+      return t('The car has stopped charging by itself.')
+    case 'no_readings':
+      return t('No readings from the inverter, so the surplus is unknown.')
+    case 'speed_failed':
+      return t("The charger doesn't follow the charge speed. Tried again after 30 minutes.")
+    case 'unplugged':
+      return t('No car')
+    case 'waiting':
+      return `${t('Waiting for sun')} · ${t('surplus over 5 min')}: ${kw(s.AvgW)}, ${t('needs')} ${kw(s.NeedW)}`
+  }
+  return t('Waiting for sun')
+}
+
+/** The charging mode, for chargers whose speed can follow the surplus. Without
+ * a car in the plan, "later" is just charging by hand. */
+function ChargingMode({ car, locked }: { car: CarStatus; locked: boolean }) {
+  const { t } = useI18n()
+  const { refresh } = useAppState()
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState(false)
+  const mode = car.Mode ?? 'later'
+  const planned = (car.TargetSOC ?? 0) > 0
+  const choose = async (m: string) => {
+    setErr('')
+    setBusy(true)
+    try {
+      await postForm(`/car/mode/${m}`, {})
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+      refresh()
+      reloadAll()
+    }
+  }
+  return (
+    <div className="mb-3 space-y-1 text-sm">
+      <label className="flex flex-wrap items-center gap-2">
+        {t('Charging mode')}
+        <select value={mode} disabled={busy || locked} onChange={(e) => choose(e.target.value)}
+          className="h-9 rounded-md border bg-transparent px-2 text-sm">
+          {planned || mode === 'now' ? <option value="now">{t('Charge now')}</option> : null}
+          <option value="later">{t(planned ? 'Charge later' : 'By hand')}</option>
+          <option value="surplus">{t('Charge with surplus')}</option>
+        </select>
+      </label>
+      {mode === 'surplus' ? (
+        <>
+          <div role="status">{surplusText(car.Surplus, t)}</div>
+          <Muted className="block">
+            {t('Charges only from solar power the house would export, after the house battery. It starts and stops on the average of 5 minutes.')}
+          </Muted>
+        </>
+      ) : null}
+      <ErrorNote>{err ? t(err) : ''}</ErrorNote>
+    </div>
   )
 }
 
@@ -343,10 +414,11 @@ function ChargersCard({ car: loaded, ps, locked }: {
       {car?.Configured ? (
         <>
           {car.Err ? <ErrorNote>{t(car.Err)}</ErrorNote> : null}
+          {car.Mode === 'surplus' || (car.Chargers ?? []).some((ch) => ch.speed) ? <ChargingMode car={car} locked={locked} /> : null}
           {car.Cars?.length ? <CarControls cars={car.Cars} /> : null}
           <ul className="mb-2 space-y-1 text-sm">
             {(car.Chargers ?? []).map((ch) => (
-              <ChargerRow key={ch.id} ch={ch} buttons={!car.Cars?.length} />
+              <ChargerRow key={ch.id} ch={ch} buttons={!car.Cars?.length} automatic={car.Mode === 'surplus' && !car.Manual} />
             ))}
           </ul>
           {(car.Chargers ?? []).some((ch) => ch.speed) ? (
