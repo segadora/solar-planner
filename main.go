@@ -303,7 +303,6 @@ func main() {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	api.Post("/car/limit", carLimitHandler(a))
-	api.Post("/car/surplus-grid", carSurplusGridHandler(a))
 	// The Overview car card's charging mode: "now" authorizes charging
 	// instantly (kept by the car loop, whatever the plan says), "later"
 	// leaves charging to the plan's cheapest hours, "surplus" charges only

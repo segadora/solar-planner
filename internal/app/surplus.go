@@ -539,27 +539,6 @@ func (a *App) carChargeSurplus(ctx context.Context, action, id string) error {
 	return nil
 }
 
-// CarSurplusGrid sets how much the surplus mode may buy from the grid.
-func (a *App) CarSurplusGrid(watts int) error {
-	if a.ReadOnly {
-		return ErrReadOnly
-	}
-	if a.Planner == nil {
-		return errors.New("planner is disabled")
-	}
-	if watts < 0 || watts > planner.CarSurplusGridMaxW {
-		return fmt.Errorf("the power from the grid must be 0 to %d W", planner.CarSurplusGridMaxW)
-	}
-	if err := a.Planner.Store().UpdateSettings(func(st *planner.Settings) error {
-		st.CarSurplusGridW = float64(watts)
-		return nil
-	}); err != nil {
-		return err
-	}
-	a.LogEvent("car", "car", "mode", fmt.Sprintf("charging with surplus may take %d W from the grid", watts), nil)
-	return nil
-}
-
 func (a *App) surplusSince(now time.Time) {
 	carMu.Lock()
 	defer carMu.Unlock()

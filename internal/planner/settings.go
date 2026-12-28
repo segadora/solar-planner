@@ -112,7 +112,7 @@ type Settings struct {
 	CarSpeedA map[string]int `json:"car_speed_a,omitempty"`
 	// CarSurplusGridW is how much the surplus mode may buy from the grid (W):
 	// a charge starts that much earlier and runs that much faster.
-	CarSurplusGridW float64 `json:"car_surplus_grid_w,omitempty"`
+	CarSurplusGridW float64 `json:"car_surplus_grid_w"`
 	// CarBattery is what the house battery does while the car charges:
 	// empty and CarBatteryHold hold it (no grid charging, no discharge),
 	// CarBatteryNothing leaves it to its own plan, grid charging only as
@@ -348,7 +348,7 @@ func ControlFromForm(f url.Values, st Settings) (Settings, error) {
 // FromForm reads the planner settings form on top of st (the saved
 // settings): the planner fields when round_trip_eff is posted, the inverter
 // fields when battery_kwh is, the overcurrent guard fields when
-// guard_limit_w is, and car_battery on its own. A form may carry any of
+// guard_limit_w is, and car_battery with an optional car_surplus_grid_w. A form may carry any of
 // them, so the Planner, Inverter, Overcurrent guard and Zaptec cards save
 // independently; fields not in the form keep their saved value.
 func FromForm(f url.Values, st Settings) (Settings, error) {
@@ -380,6 +380,13 @@ func FromForm(f url.Values, st Settings) (Settings, error) {
 			return st, fmt.Errorf("car_battery must be hold or nothing")
 		}
 		st.CarBattery = v
+		if f.Has("car_surplus_grid_w") {
+			w, err := strconv.ParseFloat(f.Get("car_surplus_grid_w"), 64)
+			if err != nil || !(w >= 0 && w <= CarSurplusGridMaxW) {
+				return st, fmt.Errorf("car_surplus_grid_w must be a number between 0 and %d", CarSurplusGridMaxW)
+			}
+			st.CarSurplusGridW = w
+		}
 	}
 	if st.GuardReleaseW > st.GuardLimitW {
 		return st, fmt.Errorf("guard_release_w must not be above guard_limit_w")

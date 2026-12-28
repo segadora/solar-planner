@@ -366,8 +366,6 @@ function ChargingMode({ car, locked }: { car: CarStatus; locked: boolean }) {
   const [busy, setBusy] = useState(false)
   const mode = car.Mode ?? 'later'
   const planned = (car.TargetSOC ?? 0) > 0
-  const gridW = car.SurplusGridW ?? 0
-  const gridSteps = [...new Set([...Array.from({ length: 16 }, (_, i) => i * 200), gridW])].sort((a, b) => a - b)
   const send = async (path: string, fields: Record<string, string>) => {
     setErr('')
     setBusy(true)
@@ -395,16 +393,8 @@ function ChargingMode({ car, locked }: { car: CarStatus; locked: boolean }) {
       {mode === 'surplus' ? (
         <>
           <div role="status">{surplusText(car.Surplus, t)}</div>
-          <label className="flex flex-wrap items-center gap-2">
-            {t('Allowed from the grid')}
-            <select value={gridW} disabled={busy || locked} onChange={(e) => send('/car/surplus-grid', { watts: e.target.value })}
-              className="h-9 rounded-md border bg-transparent px-2 text-sm">
-              {gridSteps.map((w) => <option key={w} value={w}>{w} W</option>)}
-            </select>
-          </label>
           <Muted className="block">
-            {t('Charges only from solar power the house would export, after the house battery. It starts and stops on the average of 5 minutes.')}{' '}
-            {t('With power allowed from the grid it starts earlier and charges faster, and buys up to that much.')}
+            {t('Charges only from solar power the house would export, after the house battery. It starts and stops on the average of 5 minutes.')}
           </Muted>
         </>
       ) : null}
@@ -447,8 +437,8 @@ function ChargersCard({ car: loaded, ps, locked }: {
       )}
       {ps ? (
         <div className="mt-4 border-t pt-4">
-          <SettingsForm path="/planner/settings" submit={t('Save battery setting')} disabled={locked}
-            values={{ car_battery: ps.car_battery || 'hold' }}
+          <SettingsForm path="/planner/settings" submit={t('Save charging settings')} disabled={locked}
+            values={{ car_battery: ps.car_battery || 'hold', car_surplus_grid_w: String(ps.car_surplus_grid_w ?? 0) }}
             note={locked ? <Muted>🔒 {t('Control is locked.')}</Muted> : undefined}>
             <SelectField name="car_battery" label="While the car charges" options={[
               { value: 'hold', label: t('Hold battery') },
@@ -456,6 +446,10 @@ function ChargersCard({ car: loaded, ps, locked }: {
             ]} />
             <Muted className="sm:col-span-2">
               {t('Do nothing lets the house battery follow its own plan. Its grid charging slows down or waits, so the house, the car and the battery together stay 10 A below the fuse set under Overcurrent guard.')}
+            </Muted>
+            <NumberField name="car_surplus_grid_w" label="Charge with surplus: allowed from the grid" unit="W" step="50" min="0" max="3000" />
+            <Muted className="sm:col-span-2">
+              {t('With power allowed from the grid, charging with surplus starts earlier and is faster, and buys up to that much.')}
             </Muted>
           </SettingsForm>
         </div>

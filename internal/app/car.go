@@ -300,8 +300,6 @@ type CarStatus struct {
 	Mode string
 	// Surplus is what the surplus mode is doing; nil in the other modes.
 	Surplus *SurplusStatus `json:",omitempty"`
-	// SurplusGridW is what the surplus mode may buy from the grid.
-	SurplusGridW float64
 }
 
 func (a *App) creds() appconfig.Credentials {
@@ -342,9 +340,9 @@ func (a *App) CarStatus() CarStatus {
 	return CarStatus{Cars: carViews(assigned, cs, now), Configured: configured, Active: s.Active, Since: s.Since, Chargers: append([]charger.Charger(nil), s.Chargers...),
 		LastAt: s.LastAt, Err: s.Err,
 		Started: s.session != "", Manual: s.manual, Stopped: s.stopped, PlanKW: s.planKW, TargetSOC: carStatusTarget(set, maxSOC),
-		ReadyBy: set.CarReadyBy,
-		Mode:    carStatusMode(set.CarMode),
-		Surplus: surplusStatus(set, s.surplus.status), SurplusGridW: set.CarSurplusGridW,
+		ReadyBy:  set.CarReadyBy,
+		Mode:     carStatusMode(set.CarMode),
+		Surplus:  surplusStatus(set, s.surplus.status),
 		Mercedes: carStatus}
 }
 
