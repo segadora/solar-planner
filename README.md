@@ -531,7 +531,7 @@ can be set, but no plan, prices or car.
   after 5 minutes without readings. A charge and a pause last at least
   5 minutes. A short cloud is bridged at the lowest speed, from the grid.
 - The speed follows the last minute's surplus, at most once a minute.
-- **Allowed from the grid** (0 to 3000 W, `POST /api/car/surplus-grid?watts=800`)
+- **Allowed from the grid** (Settings → Car → Chargers, 0 to 3000 W)
   counts as surplus too: with 800 W a charge starts at 3.3 kW and buys up to
   800 W on average.
 - The house battery isn't held, and the plan leaves the car out.

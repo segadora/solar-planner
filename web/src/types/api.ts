@@ -25,6 +25,8 @@ export interface Settings {
   /** local time of day ("HH:MM") the car must be at its charge limit by; '' = none */
   car_ready_by?: string
   car_battery?: string
+  /** what charging with surplus may buy from the grid, W */
+  car_surplus_grid_w?: number
   auto_control: boolean
   /** how the inverter takes its periods: 'classic' | 'time_period' ('' = classic) */
   inverter_firmware?: string
@@ -190,8 +192,6 @@ export interface CarStatus {
   Mode?: string
   /** what the surplus mode is doing; absent in the other modes, and until its first check */
   Surplus?: SurplusStatus | null
-  /** what the surplus mode may buy from the grid, W */
-  SurplusGridW?: number
 }
 
 export interface Car {

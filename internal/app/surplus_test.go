@@ -494,9 +494,6 @@ func TestSurplusReadOnlySendsNothing(t *testing.T) {
 	if err := s.sendCarLimit(t.Context(), s.ch.cs[0], 8); !errors.Is(err, ErrReadOnly) {
 		t.Errorf("limit: %v", err)
 	}
-	if err := s.CarSurplusGrid(800); !errors.Is(err, ErrReadOnly) {
-		t.Errorf("grid: %v", err)
-	}
 }
 
 func TestSurplusRestartKeepsTheButtons(t *testing.T) {
@@ -668,19 +665,26 @@ func TestSurplusRemembersALateCharger(t *testing.T) {
 
 func TestSurplusFromTheGrid(t *testing.T) {
 	s := sunApp(t)
-	for _, w := range []int{-1, 3001} {
-		if err := s.CarSurplusGrid(w); err == nil {
-			t.Errorf("%d W taken", w)
+	form := func(w string) (planner.Settings, error) {
+		return planner.FromForm(url.Values{"car_battery": {"hold"}, "car_surplus_grid_w": {w}}, s.settings())
+	}
+	for _, w := range []string{"-1", "3001", "NaN", ""} {
+		if _, err := form(w); err == nil {
+			t.Errorf("%q W taken", w)
 		}
 	}
-	if err := s.CarSurplusGrid(800); err != nil {
+	set, err := form("800")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Planner.Store().SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
 	s.sun(3300) // 40 W short of 4140 − 800
 	s.run(10 * time.Minute)
 	s.want("waiting")
-	if st := s.CarStatus(); st.Surplus.NeedW != 3340 || st.SurplusGridW != 800 || st.Surplus.ChargerID != "fox" {
-		t.Errorf("%+v, %v W", st.Surplus, st.SurplusGridW)
+	if st := s.CarStatus(); st.Surplus.NeedW != 3340 || st.Surplus.ChargerID != "fox" {
+		t.Errorf("%+v", st.Surplus)
 	}
 	s.sun(3400)
 	s.run(6 * time.Minute)
