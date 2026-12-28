@@ -223,9 +223,9 @@ func (s *Server) SetLimit(ctx context.Context, key string, amps int) error {
 
 // ---- connections ----
 
+// equal compares in a time that tells no more than the length.
 func equal(a, b string) bool {
-	x, y := sha256.Sum256([]byte(a)), sha256.Sum256([]byte(b))
-	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // tail is the end of an id, enough to recognize it by without giving it away.
