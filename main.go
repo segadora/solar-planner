@@ -303,6 +303,7 @@ func main() {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	})
 	api.Post("/car/limit", carLimitHandler(a))
+	api.Post("/car/surplus-grid", carSurplusGridHandler(a))
 	// The Overview car card's charging mode: "now" authorizes charging
 	// instantly (kept by the car loop, whatever the plan says), "later"
 	// leaves charging to the plan's cheapest hours, "surplus" charges only
@@ -497,15 +498,11 @@ func main() {
 			r.PostForm.Del(k)
 		}
 		err := a.CheckAILock(time.Now().In(a.Location))
-		var st planner.Settings
 		if err == nil {
-			st, err = pl.Store().Settings()
-		}
-		if err == nil {
-			st, err = planner.FromForm(r.PostForm, st)
-		}
-		if err == nil {
-			err = pl.Store().SaveSettings(st)
+			err = pl.Store().UpdateSettings(func(st *planner.Settings) (err error) {
+				*st, err = planner.FromForm(r.PostForm, *st)
+				return err
+			})
 		}
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})

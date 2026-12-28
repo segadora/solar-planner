@@ -115,6 +115,9 @@ type Settings struct {
 	// CarSpeedA is each charger's charge speed (A) set by hand, by charger
 	// id, while the surplus mode sets the speed; it is empty once returned.
 	CarSpeedA map[string]int `json:"car_speed_a,omitempty"`
+	// CarSurplusGridW is how much the surplus mode may buy from the grid (W):
+	// a charge starts that much earlier and runs that much faster.
+	CarSurplusGridW float64 `json:"car_surplus_grid_w,omitempty"`
 	// CarBattery is what the house battery does while the car charges:
 	// empty and CarBatteryHold hold it (no grid charging, no discharge),
 	// CarBatteryNothing leaves it to its own plan, grid charging only as
@@ -129,6 +132,10 @@ const (
 
 // CarModeSurplus is the CarMode that charges with surplus solar power.
 const CarModeSurplus = "surplus"
+
+// CarSurplusGridMaxW bounds CarSurplusGridW: under the lowest charge speed, so
+// that a charge always needs some surplus.
+const CarSurplusGridMaxW = 3000
 
 // CarFuseHeadroomA is how far below the fuse size (per phase) the total draw
 // stays while the house battery charges next to the car.

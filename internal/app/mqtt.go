@@ -534,15 +534,14 @@ func (a *App) SaveControl(update func(planner.Settings) (planner.Settings, error
 	if err := a.CheckAILock(time.Now().In(a.Location)); err != nil {
 		return nil, err
 	}
-	st, err := a.Planner.Store().Settings()
-	if err != nil {
-		return nil, err
-	}
-	was := st.AutoControl
-	if st, err = update(st); err != nil {
-		return nil, err
-	}
-	if err := a.Planner.Store().SaveSettings(st); err != nil {
+	var st planner.Settings
+	var was bool
+	if err := a.Planner.Store().UpdateSettings(func(s *planner.Settings) (err error) {
+		was = s.AutoControl
+		*s, err = update(*s)
+		st = *s
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	var problems []string

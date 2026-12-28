@@ -300,6 +300,8 @@ type CarStatus struct {
 	Mode string
 	// Surplus is what the surplus mode is doing; nil in the other modes.
 	Surplus *SurplusStatus `json:",omitempty"`
+	// SurplusGridW is what the surplus mode may buy from the grid.
+	SurplusGridW float64
 }
 
 func (a *App) creds() appconfig.Credentials {
@@ -340,9 +342,9 @@ func (a *App) CarStatus() CarStatus {
 	return CarStatus{Cars: carViews(assigned, cs, now), Configured: configured, Active: s.Active, Since: s.Since, Chargers: append([]charger.Charger(nil), s.Chargers...),
 		LastAt: s.LastAt, Err: s.Err,
 		Started: s.session != "", Manual: s.manual, Stopped: s.stopped, PlanKW: s.planKW, TargetSOC: carStatusTarget(set, maxSOC),
-		ReadyBy:  set.CarReadyBy,
-		Mode:     carStatusMode(set.CarMode),
-		Surplus:  surplusStatus(set, s.surplus.status),
+		ReadyBy: set.CarReadyBy,
+		Mode:    carStatusMode(set.CarMode),
+		Surplus: surplusStatus(set, s.surplus.status), SurplusGridW: set.CarSurplusGridW,
 		Mercedes: carStatus}
 }
 
@@ -485,6 +487,7 @@ func (a *App) carCheck(ctx context.Context, now time.Time) {
 
 	cs, ok := a.carPoll(ctx, now)
 	if !ok {
+		a.surplusUnread(ctx, now)
 		carMu.Lock()
 		stale := a.Car.Active && !a.Car.ErrSince.IsZero() && now.Sub(a.Car.ErrSince) > carErrorRelease
 		if stale {
@@ -520,14 +523,17 @@ func (a *App) carCheck(ctx context.Context, now time.Time) {
 	// car in the planned (or manually started) slots, and pauses a charge
 	// the car started on its own when the plan will charge it later. The
 	// app's session ends when its charger is unplugged.
-	set := a.settings()
+	set, setErr := a.settingsErr()
+	// With unknown settings nothing is decided: the mode isn't known. The
+	// surplus mode keeps its own account of the session (surplus.go).
+	planned := setErr == nil && set.CarMode != planner.CarModeSurplus
 	carMu.Lock()
 	wasConnected := a.Car.connected
 	a.Car.connected = len(connected) > 0
-	if a.Car.session != "" && !chargerConnected(cs, a.Car.session) {
+	if planned && a.Car.session != "" && !chargerConnected(cs, a.Car.session) {
 		a.Car.session, a.Car.manual = "", false
 	}
-	if len(connected) == 0 {
+	if planned && len(connected) == 0 {
 		a.Car.session, a.Car.manual, a.Car.stopped, a.Car.planKW = "", false, false, 0
 	}
 	carMu.Unlock()
@@ -537,10 +543,12 @@ func (a *App) carCheck(ctx context.Context, now time.Time) {
 	case len(connected) == 0 && wasConnected:
 		a.LogEvent("car", "car", "connect", "car disconnected", nil)
 	}
-	if set.CarMode != planner.CarModeSurplus {
+	if planned {
 		a.surplusLeft(ctx, cs, set, now)
 	}
-	if set.CarMode == planner.CarModeSurplus {
+	if setErr != nil {
+		log.Printf("car: settings: %v", setErr)
+	} else if !planned {
 		a.surplusControl(ctx, cs, set, now)
 	} else if assigned := a.assignedCars(); len(assigned) > 0 && a.carControl(set) {
 		kw, _ := a.carPlanView(now)
@@ -940,8 +948,15 @@ func canStart(ch charger.Charger) bool {
 // chargerCommand sends one charger command. A rejected command (the charger
 // is not in the state it needs) is not retried for a while.
 func (a *App) chargerCommand(ctx context.Context, ch charger.Charger, action string, now time.Time) bool {
+	ok, _ := a.tryCommand(ctx, ch, action, now)
+	return ok
+}
+
+// tryCommand is chargerCommand that also says whether a command that failed may
+// still take effect: it was sent, but not confirmed in time.
+func (a *App) tryCommand(ctx context.Context, ch charger.Charger, action string, now time.Time) (ok, unsure bool) {
 	if a.ReadOnly {
-		return false
+		return false, false
 	}
 	carMu.Lock()
 	if a.Car.cmdWait == nil {
@@ -952,7 +967,7 @@ func (a *App) chargerCommand(ctx context.Context, ch charger.Charger, action str
 	wait := fmt.Sprintf("%s %s %d", ch.ID, action, ch.OperatingMode)
 	if until, ok := a.Car.cmdWait[wait]; ok && now.Before(until) {
 		carMu.Unlock()
-		return false
+		return false, false
 	}
 	carMu.Unlock()
 	cmdCtx, cancel := context.WithTimeout(ctx, carPollTimeout)
@@ -965,16 +980,16 @@ func (a *App) chargerCommand(ctx context.Context, ch charger.Charger, action str
 		a.Car.cmdWait[wait] = now.Add(carCmdRetry)
 		carMu.Unlock()
 		log.Printf("charger: %s on %s: %v", action, chargerName(ch), err)
-		return false
+		return false, false
 	}
 	if err != nil {
 		a.LogEvent("car", "charger", "command", fmt.Sprintf("%s: %s failed", chargerName(ch), action), err)
-		return false
+		return false, true
 	}
 	carMu.Lock()
 	delete(a.Car.cmdWait, wait)
 	carMu.Unlock()
-	return true
+	return true, false
 }
 
 // CarCharge handles the flow chart's start and stop buttons. action is
@@ -992,13 +1007,18 @@ func (a *App) CarCharge(ctx context.Context, action string, chargerID ...string)
 	if len(chargerID) > 0 {
 		id = chargerID[0]
 	}
+	set, err := a.settingsErr()
+	if err != nil {
+		return err
+	}
+	if set.CarMode == planner.CarModeSurplus {
+		return a.carChargeSurplus(ctx, action, id)
+	}
+	carMu.Lock()
+	a.Car.surplus.leaving = "" // the button's word replaces it
+	carMu.Unlock()
 	if assigned := a.assignedCars(); len(assigned) > 0 {
 		return a.carChargeSeveral(ctx, action, id, assigned)
-	}
-	surplus := a.settings().CarMode == planner.CarModeSurplus
-	if surplus { // not while a check is deciding
-		carCheckMu.Lock()
-		defer carCheckMu.Unlock()
 	}
 	carMu.Lock()
 	cs := append([]charger.Charger(nil), a.Car.Chargers...)
@@ -1040,12 +1060,10 @@ func (a *App) CarCharge(ctx context.Context, action string, chargerID ...string)
 	carMu.Lock()
 	switch action {
 	case "start":
-		a.Car.session, a.Car.manual, a.Car.stopped, a.Car.sessionAt = target.ID, true, false, time.Now()
+		a.Car.session, a.Car.manual, a.Car.stopped = target.ID, true, false
 	case "stop":
 		a.Car.session, a.Car.manual = "", false
-		// Hold the plan off for the rest of its window, and the surplus until
-		// the car is unplugged.
-		a.Car.stopped = a.Car.planKW > 0 || surplus
+		a.Car.stopped = a.Car.planKW > 0 // hold the plan off for the rest of its window
 	}
 	carMu.Unlock()
 	if action == "start" {
@@ -1145,26 +1163,33 @@ func (a *App) CarSetMode(ctx context.Context, mode string) error {
 func (a *App) saveCarMode(mode string) error {
 	carCheckMu.Lock()
 	defer carCheckMu.Unlock()
-	st, err := a.Planner.Store().Settings()
-	if err != nil {
-		return err
-	}
-	if mode == planner.CarModeSurplus {
-		if err := a.startSurplus(&st); err != nil {
-			return err
+	was := ""
+	if err := a.Planner.Store().UpdateSettings(func(st *planner.Settings) error {
+		was = st.CarMode
+		st.CarMode = mode
+		if mode == planner.CarModeSurplus {
+			return a.startSurplus(st)
 		}
-	}
-	st.CarMode = mode
-	if err := a.Planner.Store().SaveSettings(st); err != nil {
+		return nil
+	}); err != nil {
 		return err
 	}
+	now := time.Now()
 	carMu.Lock()
-	defer carMu.Unlock()
-	a.Car.surplus = surplusState{meter: a.Car.surplus.meter}
-	if mode == planner.CarModeSurplus {
+	surplus := surplusState{meter: a.Car.surplus.meter}
+	switch {
+	case mode == planner.CarModeSurplus:
 		// A charge running now stops until there is surplus.
 		a.Car.session, a.Car.manual, a.Car.stopped, a.Car.held = "", false, false, nil
+	case was == planner.CarModeSurplus:
+		a.Car.held = nil
+		if mode == "later" {
+			surplus.leaving, surplus.leavingAt = a.Car.session, now
+		}
 	}
+	a.Car.surplus = surplus
+	carMu.Unlock()
+	a.saveChargerState(now)
 	return nil
 }
 

@@ -137,12 +137,14 @@ describe('Settings: Car tab', () => {
     data.Car!.TargetSOC = 0
     data.Car!.Mode = 'later'
     const calls: string[] = []
+    const bodies: string[] = []
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       if (init?.method === 'POST') {
         calls.push(url.pathname)
+        bodies.push(String(init.body))
         data.Car!.Mode = 'surplus'
-        data.Car!.Surplus = { State: 'waiting', AvgW: 2800, NeedW: 4140, Amps: 0 }
+        data.Car!.Surplus = { State: 'waiting', ChargerID: 'fox', AvgW: 2800, NeedW: 4140, Amps: 0 }
       }
       if (url.pathname === '/api/settings') return json(data)
       if (url.pathname === '/api/integrations') return json([])
@@ -157,6 +159,9 @@ describe('Settings: Car tab', () => {
     await waitFor(() => expect(screen.getByRole('status').textContent)
       .toBe('Waiting for sun · surplus over 5 min: 2.8 kW, needs 4.1 kW'))
     expect((screen.getByRole('combobox', { name: 'Charge speed Fox ESS' }) as HTMLSelectElement).disabled).toBe(true)
+    fireEvent.change(screen.getByRole('combobox', { name: 'Allowed from the grid' }), { target: { value: '800' } })
+    await waitFor(() => expect(calls[1]).toBe('/api/car/surplus-grid'))
+    expect(bodies[1]).toBe('watts=800')
   })
 
   it('shows an unknown charge speed and a refused one', async () => {

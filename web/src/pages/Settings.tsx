@@ -354,12 +354,14 @@ function surplusText(s: SurplusStatus | null | undefined, t: (k: string) => stri
       return t('No readings from the inverter, so the surplus is unknown.')
     case 'speed_failed':
       return t("The charger doesn't follow the charge speed. Tried again after 30 minutes.")
+    case 'no_charger':
+      return t("The charger doesn't report its state. A surplus charge is paused after 5 minutes.")
     case 'unplugged':
       return t('No car')
     case 'waiting':
       return `${t('Waiting for sun')} · ${t('surplus over 5 min')}: ${kw(s.AvgW)}, ${t('needs')} ${kw(s.NeedW)}`
   }
-  return t('Waiting for sun')
+  return t('Checking the surplus…')
 }
 
 /** The charging mode, for chargers whose speed can follow the surplus. Without
@@ -371,11 +373,13 @@ function ChargingMode({ car, locked }: { car: CarStatus; locked: boolean }) {
   const [busy, setBusy] = useState(false)
   const mode = car.Mode ?? 'later'
   const planned = (car.TargetSOC ?? 0) > 0
-  const choose = async (m: string) => {
+  const gridW = car.SurplusGridW ?? 0
+  const gridSteps = [...new Set([...Array.from({ length: 16 }, (_, i) => i * 200), gridW])].sort((a, b) => a - b)
+  const send = async (path: string, fields: Record<string, string>) => {
     setErr('')
     setBusy(true)
     try {
-      await postForm(`/car/mode/${m}`, {})
+      await postForm(path, fields)
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
     } finally {
@@ -388,7 +392,7 @@ function ChargingMode({ car, locked }: { car: CarStatus; locked: boolean }) {
     <div className="mb-3 space-y-1 text-sm">
       <label className="flex flex-wrap items-center gap-2">
         {t('Charging mode')}
-        <select value={mode} disabled={busy || locked} onChange={(e) => choose(e.target.value)}
+        <select value={mode} disabled={busy || locked} onChange={(e) => send(`/car/mode/${e.target.value}`, {})}
           className="h-9 rounded-md border bg-transparent px-2 text-sm">
           {planned || mode === 'now' ? <option value="now">{t('Charge now')}</option> : null}
           <option value="later">{t(planned ? 'Charge later' : 'By hand')}</option>
@@ -398,8 +402,16 @@ function ChargingMode({ car, locked }: { car: CarStatus; locked: boolean }) {
       {mode === 'surplus' ? (
         <>
           <div role="status">{surplusText(car.Surplus, t)}</div>
+          <label className="flex flex-wrap items-center gap-2">
+            {t('Allowed from the grid')}
+            <select value={gridW} disabled={busy || locked} onChange={(e) => send('/car/surplus-grid', { watts: e.target.value })}
+              className="h-9 rounded-md border bg-transparent px-2 text-sm">
+              {gridSteps.map((w) => <option key={w} value={w}>{w} W</option>)}
+            </select>
+          </label>
           <Muted className="block">
-            {t('Charges only from solar power the house would export, after the house battery. It starts and stops on the average of 5 minutes.')}
+            {t('Charges only from solar power the house would export, after the house battery. It starts and stops on the average of 5 minutes.')}{' '}
+            {t('With power allowed from the grid it starts earlier and charges faster, and buys up to that much.')}
           </Muted>
         </>
       ) : null}
