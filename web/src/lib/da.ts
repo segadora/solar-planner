@@ -843,7 +843,7 @@ export const da: Record<string, string> = {
   "Charge with surplus: allowed from the grid": "Lad med overskud: tilladt fra nettet",
   "Checking the surplus…": "Tjekker overskuddet…",
   "The charger doesn't report its state. A surplus charge is paused after 5 minutes.": "Laderen melder ikke sin tilstand. En opladning med overskud sættes på pause efter 5 minutter.",
-  "With power allowed from the grid, charging with surplus starts earlier and is faster, and buys up to that much.": "Med tilladt strøm fra nettet starter opladning med overskud tidligere og går hurtigere, og den køber op til så meget.",
+  "With power allowed from the grid, charging with surplus starts earlier and is faster, and buys up to that much. Not used by chargers whose speed can't be set, such as Zaptec.": "Med tilladt strøm fra nettet starter opladning med overskud tidligere og går hurtigere, og den køber op til så meget. Bruges ikke af ladere, hvor hastigheden ikke kan indstilles, f.eks. Zaptec.",
   "By hand": "Manuelt",
   "Charge with surplus": "Lad med overskud",
   "Charges only from solar power the house would export, after the house battery. It starts and stops on the average of 5 minutes.": "Lader kun med solstrøm, som huset ellers ville sende til nettet, når husbatteriet har fået sit. Den starter og stopper ud fra gennemsnittet over 5 minutter.",
