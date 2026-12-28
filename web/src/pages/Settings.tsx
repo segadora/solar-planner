@@ -449,7 +449,7 @@ function ChargersCard({ car: loaded, ps, locked }: {
             </Muted>
             <NumberField name="car_surplus_grid_w" label="Charge with surplus: allowed from the grid" unit="W" step="50" min="0" max="3000" />
             <Muted className="sm:col-span-2">
-              {t('With power allowed from the grid, charging with surplus starts earlier and is faster, and buys up to that much.')}
+              {t("With power allowed from the grid, charging with surplus starts earlier and is faster, and buys up to that much. Not used by chargers whose speed can't be set, such as Zaptec.")}
             </Muted>
           </SettingsForm>
         </div>
