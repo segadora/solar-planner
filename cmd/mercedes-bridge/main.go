@@ -21,18 +21,14 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -41,6 +37,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"solar-planner/internal/carstate"
 	"solar-planner/internal/mercedes"
 )
 
@@ -168,35 +165,6 @@ func login(ctx context.Context, s *store, args []string) error {
 	return nil
 }
 
-// reading is the body of PUT /api/cars/{id}/state.
-type reading struct {
-	SOC    *float64   `json:"soc,omitempty"`
-	SOCAt  *time.Time `json:"soc_at,omitempty"`
-	MaxSOC float64    `json:"max_soc,omitempty"`
-}
-
-func push(ctx context.Context, url string, r reading) error {
-	body, err := json.Marshal(r)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(res.Body, 200))
-		return fmt.Errorf("solar-planner: HTTP %d: %s", res.StatusCode, bytes.TrimSpace(msg))
-	}
-	return nil
-}
-
 type source interface {
 	Status(ctx context.Context, vin string) (mercedes.Status, error)
 }
@@ -207,7 +175,7 @@ func poll(ctx context.Context, src source, vin, url string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	st, err := src.Status(ctx, vin)
-	var r reading
+	var r carstate.Reading
 	switch {
 	case errors.Is(err, mercedes.ErrNoSOC):
 		log.Print(err)
@@ -219,7 +187,7 @@ func poll(ctx context.Context, src source, vin, url string) error {
 			r.SOCAt = &st.SOCAt
 		}
 	}
-	return push(ctx, url, r)
+	return carstate.Push(ctx, url, r)
 }
 
 func run(ctx context.Context, s *store) error {

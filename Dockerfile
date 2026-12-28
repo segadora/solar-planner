@@ -20,7 +20,7 @@ COPY --from=web /src/web/dist ./web/dist
 ARG VERSION=dev
 # Pure Go (pgx, and modernc SQLite for migrate-sqlite), so a static build
 # works on Alpine.
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ . ./cmd/... && mkdir /bridge /zaptec /foxess && mv /out/mercedes-bridge /bridge/ && mv /out/zaptec-bridge /zaptec/ && mv /out/foxess-bridge /foxess/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ . ./cmd/... && mkdir /bridge /zaptec /foxess /skoda && mv /out/mercedes-bridge /bridge/ && mv /out/zaptec-bridge /zaptec/ && mv /out/foxess-bridge /foxess/ && mv /out/skoda-bridge /skoda/
 
 # ---- the Mercedes bridge: its own image (--target mercedes-bridge) -------------
 FROM alpine:3.25 AS mercedes-bridge
@@ -50,6 +50,15 @@ USER app
 ENV TZ=Europe/Copenhagen
 EXPOSE 8887
 CMD ["foxess-bridge"]
+
+# ---- the Skoda bridge: its own image (--target skoda-bridge) -------------------
+FROM alpine:3.25 AS skoda-bridge
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
+COPY --from=build /skoda/ /usr/local/bin/
+RUN adduser -D -H -u 1000 app
+USER app
+ENV TZ=Europe/Copenhagen
+CMD ["skoda-bridge"]
 
 # ---- runtime -------------------------------------------------------------------
 FROM alpine:3.25
