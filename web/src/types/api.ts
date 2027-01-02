@@ -710,6 +710,8 @@ export interface InverterTouPeriod {
   start: string
   end: string
   raw: [number, number]
+  /** time-period firmware: the weekdays it runs on ('Mon' … 'Sun'); absent = every day */
+  days?: string[]
 }
 
 /** GET /api/inverter/settings. */
@@ -717,6 +719,10 @@ export interface InverterSettingsData {
   groups: InverterSettingsGroup[]
   tou: InverterTouPeriod[] | null
   touError?: string
+  /** the firmware chosen under Automatic control: 'classic' | 'time_period' */
+  firmware?: string
+  /** the priorities a period can be written with on it */
+  priorities?: string[]
   /** register blocks the inverter didn't answer */
   errors?: string[]
   /** CONTROL_ENABLED=false: every write is refused */

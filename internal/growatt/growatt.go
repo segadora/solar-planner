@@ -450,7 +450,7 @@ func (d *Device) updateTou(ctx context.Context, period int, modify func(*[2]uint
 	}
 	p := [2]uint16{cur[0], cur[1]}
 	modify(&p)
-	_, err = d.writePeriod(ctx, period, p)
+	_, _, err = d.writePeriod(ctx, period, p, nil, false)
 	return err
 }
 

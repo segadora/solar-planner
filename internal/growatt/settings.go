@@ -389,13 +389,20 @@ type TouPeriod struct {
 	Start    string    `json:"start"`
 	End      string    `json:"end"`
 	Raw      [2]uint16 `json:"raw"`
+	// Days are the weekdays the period runs on ("Mon" … "Sun"), from the
+	// time-period firmware's extended register; nil is every day.
+	Days []string `json:"days,omitempty"`
 }
 
 // SettingsView is the settings page.
 type SettingsView struct {
-	Groups   []GroupView `json:"groups"`
-	Tou      []TouPeriod `json:"tou"`
-	TouError string      `json:"touError,omitempty"`
+	Groups []GroupView `json:"groups"`
+	Tou    []TouPeriod `json:"tou"`
+	// Firmware is "classic" or "time_period" (see Device.SetFirmware), and
+	// Priorities the ones a period can be written with on it.
+	Firmware   string   `json:"firmware"`
+	Priorities []string `json:"priorities"`
+	TouError   string   `json:"touError,omitempty"`
 	// Errors are the register blocks that could not be read.
 	Errors []string `json:"errors,omitempty"`
 }
@@ -405,7 +412,8 @@ type SettingsView struct {
 // to read anything at all is an error.
 func (d *Device) ReadSettings(ctx context.Context) (*SettingsView, error) {
 	regs := map[uint16]uint16{}
-	view := &SettingsView{}
+	fw := d.Firmware()
+	view := &SettingsView{Firmware: fw.String(), Priorities: fw.Priorities()}
 	failed := 0
 	for _, b := range holdingBlocks {
 		if err := d.readSpan(ctx, false, b[0], b[1], regs); err != nil {
@@ -437,7 +445,13 @@ func (d *Device) ReadSettings(ctx context.Context) (*SettingsView, error) {
 			view.Tou = nil
 			break
 		}
-		view.Tou = append(view.Tou, touPeriod(n+1, [2]uint16{a, b}))
+		p := touPeriod(n+1, [2]uint16{a, b})
+		if fw == FirmwareTimePeriod {
+			if ext, ok := regs[regTimePeriodMode+uint16(n)]; ok {
+				p = withExtended(p, ext)
+			}
+		}
+		view.Tou = append(view.Tou, p)
 	}
 	return view, nil
 }
@@ -712,7 +726,8 @@ func (d *Device) WriteTou(ctx context.Context, n int, enabled bool, priority, st
 	if n < 1 || n > SlotCount {
 		return TouPeriod{}, fmt.Errorf("time-of-use period %d does not exist (1–%d)", n, SlotCount)
 	}
-	pri, err := touPriority(priority)
+	fw := d.Firmware()
+	mode, pri, err := periodMode(fw, priority)
 	if err != nil {
 		return TouPeriod{}, err
 	}
@@ -741,11 +756,15 @@ func (d *Device) WriteTou(ctx context.Context, n int, enabled bool, priority, st
 	if enabled {
 		p[0] |= touEnable
 	}
-	after, err := d.writePeriod(ctx, n-1, p)
+	// The page keeps the weekdays set in the Growatt app.
+	after, ext, err := d.writePeriod(ctx, n-1, p, &mode, true)
 	if err != nil && !errors.Is(err, ErrNotApplied) {
 		return TouPeriod{}, fmt.Errorf("write period %d: %w", n, err)
 	}
 	got := touPeriod(n, after)
+	if fw == FirmwareTimePeriod {
+		got = withExtended(got, ext)
+	}
 	if err != nil {
 		return got, fmt.Errorf("the inverter accepted time-of-use period %d but kept %s–%s: %w", n, got.Start, got.End, err)
 	}
@@ -830,6 +849,8 @@ func holdingNames() map[uint16]string {
 	for n := 0; n < SlotCount; n++ {
 		m[touStart(n)] = fmt.Sprintf("Time-of-use period %d start, priority, enabled", n+1)
 		m[touStart(n)+1] = fmt.Sprintf("Time-of-use period %d end", n+1)
+
+		m[regTimePeriodMode+uint16(n)] = fmt.Sprintf("Time period %d mode (bits 7–10) and weekdays (bits 0–6, Monday first), time-period firmware", n+1)
 	}
 	return m
 }
