@@ -12,6 +12,13 @@
 // without touching the upstream; an upstream failure becomes exception 11
 // (gateway target failed to respond), the code a serial server answers with
 // when the RTU device behind it is unreachable.
+//
+// With AllowWrites the writes are forwarded too. The proxy then serves a
+// second purpose: an adapter that answers one TCP client only (a Growatt
+// Shine stick with Modbus TCP firmware, some serial servers) gets a single
+// connection, while every process of the app (web server, recorder,
+// apply-plan, …) connects to the proxy. Requests to one unit are
+// serialized on that one upstream connection.
 
 package modbus
 
@@ -27,6 +34,7 @@ import (
 // The exception codes the proxy answers with.
 const (
 	excIllegalFunction  = 1 // refused writes and unknown function codes
+	excIllegalDataValue = 3 // a request too short for its function, or a write whose byte count is off
 	excGatewayNoReponse = 11
 )
 
@@ -48,6 +56,9 @@ type Proxy struct {
 	// Timeout bounds one forwarded read (dial, write and read each).
 	// Defaults to 5 s when zero.
 	Timeout time.Duration
+	// AllowWrites forwards writes (0x06, 0x10) upstream too. Off, they are
+	// refused: the read-only proxy in front of a staging instance.
+	AllowWrites bool
 
 	// One upstream client per downstream unit id, created on first use;
 	// guarded by mu. Each client keeps its own connection and serializes its
@@ -119,31 +130,63 @@ func (p *Proxy) serveConn(conn net.Conn) {
 // everything else is refused. The reply keeps the request's function code
 // and the caller keeps the transaction and unit ids.
 func (p *Proxy) handle(pdu []byte, unit byte) []byte {
-	switch pdu[0] {
-	case fcReadHolding, fcReadInput:
-		addr := uint16(pdu[1])<<8 | uint16(pdu[2])
-		n := uint16(pdu[3])<<8 | uint16(pdu[4])
-		regs, err := p.clientFor(unit).read(context.Background(), pdu[0], addr, n)
+	fc := pdu[0]
+	exception := func(code byte) []byte { return []byte{fc | 0x80, code} }
+	// upstreamFailed maps an upstream error to the reply: the device's own
+	// exception (a read of registers it does not implement, a value it
+	// refuses) is forwarded; anything else (a dial or I/O error) reads like
+	// an unreachable device behind a gateway.
+	upstreamFailed := func(err error) []byte {
+		var ex *Exception
+		if errors.As(err, &ex) {
+			return exception(ex.Code)
+		}
+		return exception(excGatewayNoReponse)
+	}
+	word := func(i int) uint16 { return uint16(pdu[i])<<8 | uint16(pdu[i+1]) }
+	switch {
+	case fc == fcReadHolding || fc == fcReadInput:
+		if len(pdu) != 5 {
+			return exception(excIllegalDataValue)
+		}
+		regs, err := p.clientFor(unit).read(context.Background(), fc, word(1), word(3))
 		if err != nil {
-			// The device's own exception (a read of registers it does not
-			// implement) is forwarded; anything else (a dial or I/O error)
-			// reads like an unreachable device behind a gateway.
-			var ex *Exception
-			if errors.As(err, &ex) {
-				return []byte{pdu[0] | 0x80, ex.Code}
-			}
-			return []byte{pdu[0] | 0x80, excGatewayNoReponse}
+			return upstreamFailed(err)
 		}
 		out := make([]byte, 2, 2+len(regs)*2)
-		out[0], out[1] = pdu[0], byte(len(regs)*2)
+		out[0], out[1] = fc, byte(len(regs)*2)
 		for _, r := range regs {
 			out = append(out, byte(r>>8), byte(r))
 		}
 		return out
+	case fc == fcWriteSingle && p.AllowWrites:
+		if len(pdu) != 5 {
+			return exception(excIllegalDataValue)
+		}
+		if err := p.clientFor(unit).WriteRegister(context.Background(), word(1), word(3)); err != nil {
+			return upstreamFailed(err)
+		}
+		return pdu // the reply is the request's echo
+	case fc == fcWriteMultiple && p.AllowWrites:
+		if len(pdu) < 6 {
+			return exception(excIllegalDataValue)
+		}
+		n := int(word(3))
+		if n < 1 || n > 123 || int(pdu[5]) != n*2 || len(pdu) != 6+n*2 {
+			return exception(excIllegalDataValue)
+		}
+		vals := make([]uint16, n)
+		for i := range vals {
+			vals[i] = word(6 + i*2)
+		}
+		if err := p.clientFor(unit).WriteRegisters(context.Background(), word(1), vals); err != nil {
+			return upstreamFailed(err)
+		}
+		return pdu[:5] // function, address and count
 	default:
-		// Writes (0x06, 0x10) and every other function code: refused without
-		// reaching the upstream.
-		return []byte{pdu[0] | 0x80, excIllegalFunction}
+		// Writes without AllowWrites and every other function code: refused
+		// without reaching the upstream.
+		return exception(excIllegalFunction)
 	}
 }
 
