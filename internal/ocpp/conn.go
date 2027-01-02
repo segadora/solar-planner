@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -149,6 +150,13 @@ func (c *conn) call(ctx context.Context, action string, req, res any) error {
 		c.mu.Unlock()
 	}()
 	if err := c.write(frameCall, id, action, req); err != nil {
+		// A socket that fails a write is gone, whether or not the reader
+		// has seen it yet (c.done): the caller must treat it as closed,
+		// not as a charger that refused or lost something.
+		var ne net.Error
+		if errors.As(err, &ne) || errors.Is(err, websocket.ErrCloseSent) {
+			return fmt.Errorf("%s: %w (%v)", action, errClosed, err)
+		}
 		return fmt.Errorf("%s: %w", action, err)
 	}
 	timeout := time.NewTimer(c.timeout)
