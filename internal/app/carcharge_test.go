@@ -93,6 +93,7 @@ func (s *chargeServer) commands() []string {
 // 80 % charge limit. The car's SOC starts unknown; setSOC sets it.
 func chargeApp(t *testing.T, srv *httptest.Server) *App {
 	t.Helper()
+	clearOfHalfHour(t) // its tests plan the current half hour
 	a := integZaptecApp(t, srv)
 	st := planner.DefaultSettings()
 	st.CarCapacityKWh, st.CarMaxKW = 60, 11
