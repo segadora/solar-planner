@@ -121,6 +121,23 @@ services:
     <<: *app
     command: [plan-check, -loop]
 
+  # Optional, for an inverter adapter that answers one TCP client only (a
+  # Growatt Shine stick with Modbus TCP firmware, some serial servers):
+  # `docker compose --profile modbus-proxy up -d` with MODBUS_UPSTREAM (the
+  # adapter, host or host:port) in .env, then enter `modbus-proxy` as the
+  # inverter's address under Settings → Connections. The proxy holds the one
+  # connection and every service talks to it. Writes are forwarded unless
+  # CONTROL_ENABLED (or MODBUS_PROXY_WRITES) is false.
+  modbus-proxy:
+    <<: *app
+    profiles: [modbus-proxy]
+    command: [modbus-proxy]
+    depends_on: []
+    environment:
+      TZ: ${TZ:-${DISPLAY_TZ:-Europe/Copenhagen}}
+      MODBUS_UPSTREAM: ${MODBUS_UPSTREAM:-}
+      MODBUS_PROXY_WRITES: ${MODBUS_PROXY_WRITES:-${CONTROL_ENABLED:-true}}
+
   # Optional, for a Zaptec charger: `docker compose --profile zaptec up -d`,
   # with ZAPTEC_USERNAME, ZAPTEC_PASSWORD and ZAPTEC_INSTALLATION_ID in .env.
   # Run one only.

@@ -28,6 +28,8 @@ export interface Settings {
   /** what charging with surplus may buy from the grid, W */
   car_surplus_grid_w?: number
   auto_control: boolean
+  /** how the inverter takes its periods: 'classic' | 'time_period' ('' = classic) */
+  inverter_firmware?: string
   control_slot: number
   soc_drift_pct: number
   guard_enabled: boolean

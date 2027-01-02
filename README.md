@@ -889,6 +889,18 @@ inverter's registers even at the protocol level. Its recorder can poll through t
 cost of a second reader on the RS485 bus. Give such an instance its own database and settings, and
 not the real one's Solcast key: its calls count against the same daily limit.
 
+### Adapters that take one connection
+
+Every process that reads the inverter (the web server, the recorder, `apply-plan`) keeps its own
+Modbus TCP connection. An adapter that answers one TCP client only (a Growatt Shine stick with
+Modbus TCP firmware, some serial servers) then answers the first request after a save and stops
+answering once the other processes connect. Put the `modbus-proxy` command in front of it with
+`MODBUS_PROXY_WRITES=true`: it holds a single connection to `MODBUS_UPSTREAM`, forwards reads and
+writes, and serialises the requests of every process. With Compose, set `MODBUS_UPSTREAM` in `.env`,
+run `docker compose --profile modbus-proxy up -d` and enter `modbus-proxy` as the inverter's address
+under *Settings → Connections*; the Compose service forwards writes unless `CONTROL_ENABLED` is
+false.
+
 ## Scheduled jobs
 
 Each job is a command in `cmd/` and a row in the job list (`internal/app/jobs.go`) with a cron

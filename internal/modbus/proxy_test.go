@@ -190,6 +190,140 @@ func TestProxySlowUpstreamReplyStillAnswers(t *testing.T) {
 	}
 }
 
+// startWriteProxy runs a Proxy with AllowWrites in front of upstream.
+func startWriteProxy(t *testing.T, upstream string) string {
+	t.Helper()
+	p := &Proxy{Upstream: upstream, Timeout: time.Second, AllowWrites: true}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- p.Serve(ctx, ln) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("proxy: %v", err)
+		}
+	})
+	return ln.Addr().String()
+}
+
+// TestProxyAllowWritesForwardsWrites: with AllowWrites the proxy is a
+// multiplexer for a serial server (or Shine adapter) that takes one TCP
+// client only: both write function codes reach the upstream and answer like
+// the device itself.
+func TestProxyAllowWritesForwardsWrites(t *testing.T) {
+	holding := []uint16{0, 0, 0}
+	input := []uint16{0}
+	up := newFakeServer(t, echo(&holding, &input))
+	c := New(startWriteProxy(t, up.addr()), 1)
+
+	if err := c.WriteRegister(context.Background(), 1, 5000); err != nil {
+		t.Fatalf("single write: %v", err)
+	}
+	if err := c.WriteRegisters(context.Background(), 0, []uint16{10, 20}); err != nil {
+		t.Fatalf("multi write: %v", err)
+	}
+	if !gotEqual(holding, []uint16{10, 20, 0}) {
+		t.Fatalf("upstream registers %v, want [10 20 0]", holding)
+	}
+	if got, err := c.ReadHolding(context.Background(), 0, 3); err != nil || !gotEqual(got, holding) {
+		t.Fatalf("read back: %v, %v", got, err)
+	}
+}
+
+func TestProxyAllowWritesForwardsDeviceException(t *testing.T) {
+	// The inverter refusing a value (illegal data value) passes through.
+	up := newFakeServer(t, func(pdu []byte, _ byte) []byte {
+		return []byte{pdu[0] | 0x80, 3}
+	})
+	c := New(startWriteProxy(t, up.addr()), 1)
+	err := c.WriteRegisters(context.Background(), 0, []uint16{1})
+	var ex *Exception
+	if !errors.As(err, &ex) || ex.Function != fcWriteMultiple || ex.Code != 3 {
+		t.Fatalf("want exception 3 forwarded, got %v", err)
+	}
+}
+
+func TestProxyAllowWritesUpstreamUnreachable(t *testing.T) {
+	c := New(startWriteProxy(t, "127.0.0.1:1"), 1)
+	err := c.WriteRegister(context.Background(), 0, 1)
+	var ex *Exception
+	if !errors.As(err, &ex) || ex.Function != fcWriteSingle || ex.Code != excGatewayNoReponse {
+		t.Fatalf("want exception 11, got %v", err)
+	}
+}
+
+// TestProxyMalformedWrite: a write whose byte count does not match its
+// register count is refused (illegal data value) without reaching the
+// upstream, and the connection keeps working.
+func TestProxyMalformedWrite(t *testing.T) {
+	var forwarded int
+	holding := []uint16{0, 0}
+	input := []uint16{0}
+	h := echo(&holding, &input)
+	up := newFakeServer(t, func(pdu []byte, unit byte) []byte {
+		if pdu[0] == fcWriteMultiple {
+			forwarded++
+		}
+		return h(pdu, unit)
+	})
+	c := New(startWriteProxy(t, up.addr()), 1)
+	// Two registers announced, one carried.
+	_, err := c.roundTrip(context.Background(), []byte{fcWriteMultiple, 0, 0, 0, 2, 4, 0, 1})
+	var ex *Exception
+	if !errors.As(err, &ex) || ex.Code != excIllegalDataValue {
+		t.Fatalf("want exception 3, got %v", err)
+	}
+	if forwarded != 0 {
+		t.Fatalf("a malformed write reached the upstream")
+	}
+	if _, err := c.ReadHolding(context.Background(), 0, 2); err != nil {
+		t.Fatalf("read after a malformed write: %v", err)
+	}
+}
+
+// TestProxyShortRequest: a read too short to carry an address and count is
+// refused instead of crashing the proxy (an index out of range in a
+// connection's goroutine takes the whole process down).
+func TestProxyShortRequest(t *testing.T) {
+	up := newFakeServer(t, echo(&[]uint16{0}, &[]uint16{0}))
+	proxyAddr, _ := startProxy(t, up.addr())
+	c := New(proxyAddr, 1)
+	_, err := c.roundTrip(context.Background(), []byte{fcReadInput})
+	var ex *Exception
+	if !errors.As(err, &ex) || ex.Code != excIllegalDataValue {
+		t.Fatalf("want exception 3, got %v", err)
+	}
+	if _, err := c.ReadInput(context.Background(), 0, 1); err != nil {
+		t.Fatalf("read after a short request: %v", err)
+	}
+}
+
+// TestProxySharesOneUpstreamConnection: however many clients connect
+// downstream (the web server, the recorder, apply-plan), the upstream sees
+// one connection, which is what an adapter that serves one client needs.
+func TestProxySharesOneUpstreamConnection(t *testing.T) {
+	holding := []uint16{1}
+	input := []uint16{2}
+	up := newFakeServer(t, echo(&holding, &input))
+	addr := startWriteProxy(t, up.addr())
+	for i := 0; i < 3; i++ {
+		c := New(addr, 1)
+		if _, err := c.ReadInput(context.Background(), 0, 1); err != nil {
+			t.Fatalf("client %d read: %v", i, err)
+		}
+		if err := c.WriteRegister(context.Background(), 0, uint16(i)); err != nil {
+			t.Fatalf("client %d write: %v", i, err)
+		}
+	}
+	if n := up.conns.Load(); n != 1 {
+		t.Fatalf("the upstream saw %d connections, want 1", n)
+	}
+}
+
 func TestProxyConcurrent(t *testing.T) {
 	// Two downstream connections (what a staging rollout's two web pods are)
 	// read through the proxy without mixed-up replies.

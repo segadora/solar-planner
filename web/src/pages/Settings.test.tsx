@@ -191,6 +191,28 @@ describe('Settings: Car tab', () => {
   })
 })
 
+describe('Settings: Automatic control', () => {
+  it('saves the inverter firmware with automatic control, classic when none is saved', async () => {
+    render(<Settings />)
+    // An earlier test leaves another tab in the URL.
+    ;(await screen.findByText('Planner')).click()
+    await screen.findByText('Automatic control')
+    const sel = document.querySelector('select[name="inverter_firmware"]') as HTMLSelectElement
+    expect(sel).toBeTruthy()
+    expect(sel.value).toBe('classic')
+    expect([...sel.options].map((o) => o.value)).toEqual(['classic', 'time_period'])
+    screen.getByRole('button', { name: 'Save automatic control' }).click()
+    await waitFor(() => {
+      const call = (global.fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+        ([u]) => String(u).includes('/api/control'),
+      )
+      if (!call) throw new Error('no save yet')
+      expect(String(call[1].body)).toContain('inverter_firmware=classic')
+      expect(String(call[1].body)).toContain('auto_control=on')
+    })
+  })
+})
+
 describe('Settings: Connection tab', () => {
   it('saves the inverter connection to the Growatt serial server, with no source to pick', async () => {
     render(<Settings />)

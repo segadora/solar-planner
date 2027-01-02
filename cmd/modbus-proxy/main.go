@@ -1,11 +1,16 @@
-// Command modbus-proxy is a read-only Modbus TCP proxy in front of the
-// inverter's serial server: it listens on port 502, forwards register reads
-// upstream and refuses every write with a Modbus exception (internal/modbus,
-// Proxy). Staging points the inverter connection at it instead of at the
-// serial server itself, so a write cannot reach the inverter's registers over
-// the staging connection even if CONTROL_ENABLED were on — defense in depth
-// on top of App.ReadOnly. Production is not touched: it talks to the serial
-// server directly.
+// Command modbus-proxy is a Modbus TCP proxy in front of the inverter's
+// serial server (internal/modbus, Proxy). It listens on port 502 and
+// forwards register reads upstream. It has two uses:
+//
+//   - Read-only (the default): every write is refused with a Modbus
+//     exception. Staging points the inverter connection at it instead of at
+//     the serial server itself, so a write cannot reach the inverter's
+//     registers over the staging connection even if CONTROL_ENABLED were on
+//     — defense in depth on top of App.ReadOnly.
+//   - Shared (MODBUS_PROXY_WRITES=true): writes are forwarded too, and the
+//     upstream sees one connection however many of the app's processes
+//     connect. For an adapter that answers one TCP client only, such as a
+//     Growatt Shine stick with Modbus TCP firmware.
 package main
 
 import (
@@ -16,6 +21,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"solar-planner/internal/app"
@@ -24,12 +30,21 @@ import (
 
 func main() { os.Exit(run(os.Args[1:])) }
 
+// writesAllowed reads MODBUS_PROXY_WRITES. Anything but a true value keeps
+// the proxy read-only: a typo must not open a staging copy's proxy to writes.
+func writesAllowed(v string) bool {
+	on, err := strconv.ParseBool(v)
+	return err == nil && on
+}
+
 func run(args []string) int {
 	fs := flag.NewFlagSet("modbus-proxy", flag.ContinueOnError)
 	listen := fs.String("listen", app.Env("MODBUS_PROXY_LISTEN", ":502"),
 		"listen address (MODBUS_PROXY_LISTEN)")
 	upstream := fs.String("upstream", app.Env("MODBUS_UPSTREAM", ""),
-		"the serial server to forward reads to, host or host:port (MODBUS_UPSTREAM)")
+		"the serial server to forward to, host or host:port (MODBUS_UPSTREAM)")
+	allowWrites := fs.Bool("allow-writes", writesAllowed(app.Env("MODBUS_PROXY_WRITES", "false")),
+		"forward writes too instead of refusing them (MODBUS_PROXY_WRITES)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -47,9 +62,13 @@ func run(args []string) int {
 		log.Printf("modbus-proxy: listen %s: %v", *listen, err)
 		return 1
 	}
-	log.Printf("modbus-proxy: read-only proxy on %s, reads forwarded to %s, writes refused", ln.Addr(), *upstream)
+	if *allowWrites {
+		log.Printf("modbus-proxy: proxy on %s, reads and writes forwarded to %s", ln.Addr(), *upstream)
+	} else {
+		log.Printf("modbus-proxy: read-only proxy on %s, reads forwarded to %s, writes refused", ln.Addr(), *upstream)
+	}
 
-	p := &modbus.Proxy{Upstream: *upstream}
+	p := &modbus.Proxy{Upstream: *upstream, AllowWrites: *allowWrites}
 	if err := p.Serve(ctx, ln); err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("modbus-proxy: %v", err)
 		return 1

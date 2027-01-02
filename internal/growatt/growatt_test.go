@@ -35,6 +35,48 @@ type bank struct {
 	applyDelay time.Duration
 	// drop, when set, acknowledges function 16 writes without applying them.
 	drop bool
+	// timePeriod emulates the time-period firmware (measured on a MOD
+	// TL3-XH with VPP 2.05): a period's start/end write is acknowledged but
+	// held back until the period's extended register (3332 + period) is
+	// written, which commits it; the extended register's mode then replaces
+	// the period's priority bits, and 0 there is refused with exception 0.
+	timePeriod bool
+	pending    map[uint16][2]uint16 // held-back period writes by start register
+}
+
+// timePeriodBank is testBank on the time-period firmware, with period 1's
+// extended register matching its classic one (Battery first, every day).
+func timePeriodBank() *bank {
+	b := testBank()
+	b.timePeriod = true
+	b.pending = map[uint16][2]uint16{}
+	b.holding[regTimePeriodMode] = touBatFirst<<timePeriodModeShift | everyDay
+	return b
+}
+
+// timePeriodWrite handles a function 16 write on the time-period firmware:
+// the reply, and whether it was handled (anything else is a plain write).
+func timePeriodWrite(b *bank, addr uint16, vals []uint16) ([]byte, bool) {
+	for n, start := range touStarts {
+		switch {
+		case addr == start && len(vals) == 2:
+			b.pending[start] = [2]uint16{vals[0], vals[1]}
+			return nil, true
+		case addr == regTimePeriodMode+uint16(n) && len(vals) == 1:
+			if vals[0] == 0 {
+				return []byte{16 | 0x80, 0}, true
+			}
+			b.holding[addr] = vals[0]
+			if p, ok := b.pending[start]; ok {
+				b.holding[start], b.holding[start+1] = p[0], p[1]
+				delete(b.pending, start)
+			}
+			mode := vals[0] >> timePeriodModeShift & 0xF
+			b.holding[start] = b.holding[start]&^touPriMask | mode<<touPriShift&touPriMask
+			return nil, true
+		}
+	}
+	return nil, false
 }
 
 func newBank() *bank {
@@ -157,6 +199,14 @@ func handle(b *bank, req []byte) []byte {
 		apply := func() {
 			for i, v := range vals {
 				b.holding[addr+uint16(i)] = v
+			}
+		}
+		if b.timePeriod {
+			if reply, ok := timePeriodWrite(b, addr, vals); ok {
+				if reply != nil {
+					return reply
+				}
+				return req[:5]
 			}
 		}
 		switch {
