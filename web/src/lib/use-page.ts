@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { getJSON } from './api'
 
 // Fetches a page's JSON from the API, with loading/error state and a reload.
-export function usePage<T>(path: string) {
+// With refreshMs it is fetched again at that interval while mounted, quietly:
+// loading stays false and a failed refresh keeps the last data.
+export function usePage<T>(path: string, { refreshMs }: { refreshMs?: number } = {}) {
   const [data, setData] = useState<T>()
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
@@ -23,6 +25,25 @@ export function usePage<T>(path: string) {
   }, [path])
 
   useEffect(() => reload(), [reload])
+
+  useEffect(() => {
+    if (!refreshMs) return
+    let ctrl: AbortController | undefined
+    const id = setInterval(() => {
+      ctrl?.abort()
+      ctrl = new AbortController()
+      getJSON<T>(path, ctrl.signal)
+        .then((d) => {
+          setData(d)
+          setError(undefined)
+        })
+        .catch(() => {})
+    }, refreshMs)
+    return () => {
+      clearInterval(id)
+      ctrl?.abort()
+    }
+  }, [path, refreshMs])
 
   // A mutation anywhere (e.g. the sidebar override box) asks every page to refetch.
   useEffect(() => {

@@ -1,4 +1,5 @@
 import { usePage } from '@/lib/use-page'
+import { RECORDER_REFRESH_MS } from '@/lib/recorder'
 import { useI18n } from '@/lib/i18n'
 import { ago } from '@/lib/format'
 import { readingAgeMs, recorderHealth, recorderNote } from '@/lib/recorder'
@@ -17,7 +18,7 @@ const DOT: Record<string, string> = {
  *  recorder, so a recording with nothing written is red, never a quiet "not running". A status
  *  that cannot be read is red too. */
 export function RecorderRow() {
-  const { data, loading } = usePage<RecorderStatus>('/recorder')
+  const { data, loading } = usePage<RecorderStatus>('/recorder', { refreshMs: RECORDER_REFRESH_MS })
   const { t } = useI18n()
   if (!data) {
     // A missing row would be invisible exactly when the status cannot be

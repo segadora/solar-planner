@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { RecorderRow } from './RecorderRow'
 import type { RecorderStatus } from '@/types/api'
 
@@ -51,6 +51,21 @@ describe('RecorderRow', () => {
     render(<RecorderRow />)
     expect(await dot()).toBe('ok')
     expect(screen.queryByText(/Waiting for the inverter|not running/)).toBeNull()
+  })
+
+  it('stays green on an open page while readings arrive', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(now)
+    const { rerender } = render(<RecorderRow />)
+    expect(await dot()).toBe('ok')
+    for (let s = 1; s <= 180; s++) {
+      current = status({}, { last_reading: new Date(now + s * 1000 - 2_000).toISOString() })
+      await act(async () => {
+        vi.advanceTimersByTime(1000)
+      })
+    }
+    rerender(<RecorderRow />)
+    expect(await dot()).toBe('ok')
   })
 
   it('is amber, with a plain sentence, while it waits for the inverter to be set up', async () => {

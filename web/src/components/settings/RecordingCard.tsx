@@ -1,4 +1,5 @@
 import { usePage } from '@/lib/use-page'
+import { RECORDER_REFRESH_MS } from '@/lib/recorder'
 import { useI18n } from '@/lib/i18n'
 import { ago, dayTime } from '@/lib/format'
 import { bytes, readingAgeMs, recorderHealth, recorderNote } from '@/lib/recorder'
@@ -36,7 +37,7 @@ function phaseLabel(data: RecorderStatus, t: (s: string) => string): string {
  *  it uses and how long each tier is kept. The planner's history always comes
  *  from this recording. */
 export function RecordingCard() {
-  const { data, error, loading } = usePage<RecorderStatus>('/recorder')
+  const { data, error, loading } = usePage<RecorderStatus>('/recorder', { refreshMs: RECORDER_REFRESH_MS })
   const { t } = useI18n()
 
   // The form must work when the status cannot be read, or retention could not

@@ -8,6 +8,11 @@ export const STALE_READING_MS = 2 * 60_000
 export type RecorderHealth = 'ok' | 'late' | 'failed'
 
 /** Age of the last reading in ms, or null when there has been none. */
+/** How often a page showing the recorder status fetches it again: its age is
+ *  measured against the clock, so a status fetched once goes stale on an open
+ *  page (after STALE_READING_MS it read as "no reading for over 2 minutes"). */
+export const RECORDER_REFRESH_MS = 10_000
+
 export function readingAgeMs(s: RecorderStatus, nowMs: number): number | null {
   const t = s.state?.last_reading
   if (isZeroTime(t)) return null
