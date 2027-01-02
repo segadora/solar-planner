@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { RecordingCard } from './RecordingCard'
 import { bytes, recorderHealth } from '@/lib/recorder'
 import type { RecorderStatus } from '@/types/api'
@@ -74,6 +74,24 @@ describe('Retention card', () => {
     expect(screen.getByText('Recorded values (topics)').nextElementSibling?.textContent).toBe('42')
     expect((input('recent_days') as HTMLInputElement).value).toBe('14')
     expect((input('minute_days') as HTMLInputElement).value).toBe('365')
+  })
+
+  it('keeps the last reading current while the page stays open', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(now)
+    const { rerender } = render(<RecordingCard />)
+    expect(await screen.findByText('connected')).toBeTruthy()
+    // Three minutes on the page, the recorder reading every second meanwhile.
+    for (let s = 1; s <= 180; s++) {
+      current = status()
+      current.state!.last_reading = new Date(now + s * 1000 - 2_000).toISOString()
+      await act(async () => {
+        vi.advanceTimersByTime(1000)
+      })
+    }
+    rerender(<RecordingCard />) // the Settings page re-renders on its live feed
+    expect(screen.queryByText(/no reading for over 2 minutes/)).toBeNull()
+    expect(document.querySelector('[data-health]')?.getAttribute('data-health')).toBe('ok')
   })
 
   it('says so when the recorder has not run', async () => {
