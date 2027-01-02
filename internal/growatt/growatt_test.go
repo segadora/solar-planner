@@ -63,7 +63,10 @@ func timePeriodWrite(b *bank, addr uint16, vals []uint16) ([]byte, bool) {
 			b.pending[start] = [2]uint16{vals[0], vals[1]}
 			return nil, true
 		case addr == regTimePeriodMode+uint16(n) && len(vals) == 1:
-			if vals[0] == 0 {
+			mode := vals[0] >> timePeriodModeShift & 0xF
+			// 0 and Idle (6) are refused, as measured; Idle charge (4)
+			// is taken and mirrors as Load first.
+			if vals[0] == 0 || mode == 6 {
 				return []byte{16 | 0x80, 0}, true
 			}
 			b.holding[addr] = vals[0]
@@ -71,8 +74,10 @@ func timePeriodWrite(b *bank, addr uint16, vals []uint16) ([]byte, bool) {
 				b.holding[start], b.holding[start+1] = p[0], p[1]
 				delete(b.pending, start)
 			}
-			mode := vals[0] >> timePeriodModeShift & 0xF
-			b.holding[start] = b.holding[start]&^touPriMask | mode<<touPriShift&touPriMask
+			if mode > touGridFirst {
+				mode = touLoadFirst
+			}
+			b.holding[start] = b.holding[start]&^touPriMask | mode<<touPriShift
 			return nil, true
 		}
 	}

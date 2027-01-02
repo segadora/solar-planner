@@ -255,6 +255,35 @@ describe('Inverter settings page', () => {
     )
   })
 
+  it('shows the time-period firmware’s weekdays and modes', async () => {
+    const d = settingsData({
+      managed: false,
+      firmware: 'time_period',
+      priorities: ['Load first', 'Battery first', 'Grid first', 'Idle charge'],
+      tou: [
+        { n: 1, enabled: true, priority: 'Battery first', start: '02:00', end: '04:00', raw: [0, 0] },
+        { n: 2, enabled: true, priority: 'Idle charge', start: '06:00', end: '07:00', raw: [0, 0], days: ['Mon', 'Wed'] },
+        { n: 5, enabled: false, priority: 'Idle', start: '20:00', end: '21:00', raw: [0, 0], days: ['Sat', 'Sun'] },
+      ],
+    })
+    await renderSettings(d)
+    const row = (i: number) => screen.getAllByLabelText('Start')[i].closest('tr')!
+    expect(within(row(0)).getByText('Every day')).toBeTruthy()
+    expect(within(row(1)).getByText('Mon, Wed')).toBeTruthy()
+    const sel = within(row(1)).getByRole('combobox') as HTMLSelectElement
+    expect(sel.value).toBe('Idle charge')
+    expect([...sel.options].map((o) => o.value)).toEqual(['Load first', 'Battery first', 'Grid first', 'Idle charge'])
+    // Idle, set in the app, is shown but can't be picked.
+    const idle = within(row(2)).getByRole('combobox') as HTMLSelectElement
+    expect(idle.value).toBe('Idle')
+    expect([...idle.options].find((o) => o.value === 'Idle')!.disabled).toBe(true)
+  })
+
+  it('shows no weekdays on the classic firmware', async () => {
+    await renderSettings(settingsData({ firmware: 'classic' }))
+    expect(screen.queryByText('Every day')).toBeNull()
+  })
+
   it('renders a read-only environment like any other: no banner, editable fields — the save is what the server refuses', async () => {
     await renderSettings(settingsData({ readOnly: true, managed: false }))
     expect(screen.queryByText(/the settings can be read but not changed/)).toBeNull()
