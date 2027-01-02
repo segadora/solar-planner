@@ -741,11 +741,11 @@ func (d *Device) WriteTou(ctx context.Context, n int, enabled bool, priority, st
 	if enabled {
 		p[0] |= touEnable
 	}
-	after, err := d.writeApplied(ctx, reg, p[:])
+	after, err := d.writePeriod(ctx, n-1, p)
 	if err != nil && !errors.Is(err, ErrNotApplied) {
 		return TouPeriod{}, fmt.Errorf("write period %d: %w", n, err)
 	}
-	got := touPeriod(n, [2]uint16{after[0], after[1]})
+	got := touPeriod(n, after)
 	if err != nil {
 		return got, fmt.Errorf("the inverter accepted time-of-use period %d but kept %s–%s: %w", n, got.Start, got.End, err)
 	}

@@ -222,6 +222,22 @@ func (a *App) ConfigureGrowatt(c appconfig.Credentials) {
 		unit = 1
 	}
 	a.growatt = growatt.New(c.GrowattHost, byte(unit))
+	a.growatt.SetFirmware(a.inverterFirmware)
+}
+
+// inverterFirmware is the firmware the settings choose (Automatic control),
+// read at each period write. Settings that don't load read as classic, whose
+// writes a time-period inverter acknowledges without applying: they fail
+// verified instead of writing the wrong way.
+func (a *App) inverterFirmware() growatt.Firmware {
+	if a.Planner == nil {
+		return growatt.FirmwareClassic
+	}
+	st, err := a.settingsErr()
+	if err != nil || !st.TimePeriodFirmware() {
+		return growatt.FirmwareClassic
+	}
+	return growatt.FirmwareTimePeriod
 }
 
 // inverterRefresh is how often a process compares the saved inverter

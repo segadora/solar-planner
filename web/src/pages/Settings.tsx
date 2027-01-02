@@ -156,10 +156,17 @@ function Control({ ps, locked }: { ps: S; locked: boolean }) {
       </CardHeader>
       <CardContent>
         <SettingsForm path="/control" submit={t('Save automatic control')} disabled={locked}
-          values={{ auto_control: ps.auto_control }}>
+          values={{ auto_control: ps.auto_control, inverter_firmware: ps.inverter_firmware || 'classic' }}>
           <CheckField name="auto_control" label="Enable automatic control" />
           <Muted className="sm:col-span-2">
             {t("When on, work mode slot 1 follows what the plan runs now (the other slots are left as you set them).")}
+          </Muted>
+          <SelectField name="inverter_firmware" label="Inverter firmware" full options={[
+            { value: 'classic', label: t('Classic (Battery first / Grid first periods)') },
+            { value: 'time_period', label: t('Time period (Growatt firmware from late 2026)') },
+          ]} />
+          <Muted className="sm:col-span-2">
+            {t('Pick Time period if the Growatt app shows "Time period" slots: that firmware only applies a period written over Modbus once its extended register is written too.')}
           </Muted>
         </SettingsForm>
       </CardContent>

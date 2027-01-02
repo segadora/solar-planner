@@ -55,6 +55,11 @@ type Settings struct {
 	// every minute the apply job sets the inverter-wide settings for the
 	// current half hour.
 	AutoControl bool `json:"auto_control"`
+	// InverterFirmware is how the inverter takes its time-of-use periods:
+	// "classic" (or empty, settings saved before the choice existed) or
+	// "time_period", Growatt's firmware from late 2026 whose app shows
+	// "Time period" slots (see growatt.FirmwareTimePeriod).
+	InverterFirmware string `json:"inverter_firmware"`
 	// ControlSlot is the one slot control used before it laid the plan
 	// over every slot. Unused; kept so a release still running on the
 	// same settings during a rollout finds its slot.
@@ -325,8 +330,26 @@ func (st Settings) Drifted(measured, planned float64) bool {
 // ControlFromForm reads the automatic control form into st.
 func ControlFromForm(f url.Values, st Settings) (Settings, error) {
 	st.AutoControl = f.Get("auto_control") == "on"
+	if f.Has("inverter_firmware") {
+		switch v := f.Get("inverter_firmware"); v {
+		case FirmwareClassic, FirmwareTimePeriod:
+			st.InverterFirmware = v
+		default:
+			return st, fmt.Errorf("unknown inverter firmware %q", v)
+		}
+	}
 	return st, nil
 }
+
+// The InverterFirmware values.
+const (
+	FirmwareClassic    = "classic"
+	FirmwareTimePeriod = "time_period"
+)
+
+// TimePeriodFirmware reports whether the inverter has the time-period
+// firmware.
+func (st Settings) TimePeriodFirmware() bool { return st.InverterFirmware == FirmwareTimePeriod }
 
 // FromForm reads the planner settings form on top of st (the saved
 // settings): the planner fields when round_trip_eff is posted, the inverter
