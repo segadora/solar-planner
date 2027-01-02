@@ -26,6 +26,8 @@ export interface Settings {
   car_ready_by?: string
   car_battery?: string
   auto_control: boolean
+  /** how the inverter takes its periods: 'classic' | 'time_period' ('' = classic) */
+  inverter_firmware?: string
   control_slot: number
   soc_drift_pct: number
   guard_enabled: boolean

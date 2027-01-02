@@ -94,6 +94,9 @@ type Device struct {
 
 	// applyTimeout is how long a write may take to read back as written.
 	applyTimeout time.Duration
+
+	// firmware tells how periods are written (see SetFirmware); guarded by mu.
+	firmware func() Firmware
 }
 
 // ErrNotApplied is a write the inverter acknowledged but that doesn't read
@@ -447,7 +450,7 @@ func (d *Device) updateTou(ctx context.Context, period int, modify func(*[2]uint
 	}
 	p := [2]uint16{cur[0], cur[1]}
 	modify(&p)
-	_, err = d.writeApplied(ctx, reg, p[:])
+	_, err = d.writePeriod(ctx, period, p)
 	return err
 }
 
