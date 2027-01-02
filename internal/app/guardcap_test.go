@@ -26,6 +26,7 @@ func (l *liveInv) val(topic string) string {
 // override, on an inverter that is idle with grid charging switched on.
 func capApp(t *testing.T) (*App, *liveInv, planner.Settings) {
 	t.Helper()
+	clearOfHalfHour(t) // its tests plan the current half hour
 	inv := newLiveInv()
 	inv.slots[1] = solar.Slot{N: 1, Priority: "Load first", Start: "00:00", End: "23:59"}
 	inv.vals[gridChargeTopic] = "Enabled"

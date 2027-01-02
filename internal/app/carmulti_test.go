@@ -74,6 +74,7 @@ const (
 // waiting, both at 40 %; c3 is a charger without a car, with nothing on it.
 func yardApp(t *testing.T) (*App, *yard) {
 	t.Helper()
+	clearOfHalfHour(t) // its tests plan the current half hour
 	a := integrationApp(t)
 	ps, err := planner.NewStore(a.DB)
 	if err != nil {
