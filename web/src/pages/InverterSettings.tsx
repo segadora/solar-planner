@@ -272,6 +272,8 @@ function TouRow({ p, data }: { p: InverterTouPeriod; data: InverterSettingsData 
   const reason = lockReason(data, isPlanner, t)
   const disabled = !!reason || busy
   const changed = !samePeriod(d, p)
+  const options = data.priorities?.length ? data.priorities : PRIORITIES
+  const timePeriod = data.firmware === 'time_period'
   return (
     <TableRow {...focusProps}>
       <TableCell className="align-top">
@@ -308,11 +310,17 @@ function TouRow({ p, data }: { p: InverterTouPeriod; data: InverterSettingsData 
           disabled={disabled}
           onChange={(e) => setD({ ...d, priority: e.target.value })}
         >
-          {PRIORITIES.map((m) => (
+          {options.map((m) => (
             <option key={m} value={m}>
               {t(m)}
             </option>
           ))}
+          {options.includes(d.priority) ? null : (
+            // A mode set in the Growatt app that can't be written (Idle).
+            <option value={d.priority} disabled>
+              {t(d.priority)}
+            </option>
+          )}
         </select>
       </TableCell>
       <TableCell className="align-top">
@@ -335,6 +343,11 @@ function TouRow({ p, data }: { p: InverterTouPeriod; data: InverterSettingsData 
             onChange={(e) => setD({ ...d, end: e.target.value })}
           />
         </div>
+        {timePeriod ? (
+          <div className="text-muted-foreground mt-0.5 text-[11px]" title={t('Weekdays are set in the Growatt app; saving keeps them.')}>
+            {p.days?.length ? p.days.map((w) => t(w)).join(', ') : t('Every day')}
+          </div>
+        ) : null}
       </TableCell>
       <TableCell className="align-top">
         <Button
